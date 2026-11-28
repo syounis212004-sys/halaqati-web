@@ -28,8 +28,11 @@
       if (res.data?.length) return res.data[0];
     }
     const proposed = id || crypto.randomUUID();
+    // Old offline queues may still contain a new review session; keep the recitations,
+    // but create/reuse the corresponding tasmee session. Historical edits above stay intact.
+    const createType = s.session_type === 'review' ? 'tasmee' : s.session_type || 'tasmee';
     let row = confirmed(await db.rpc('rc23_get_or_create_session', {
-      p_halaqa_id: s.halaqa_id, p_session_date: s.session_date, p_session_type: s.session_type || 'tasmee',
+      p_halaqa_id: s.halaqa_id, p_session_date: s.session_date, p_session_type: createType,
       p_title: s.title || null, p_proposed_id: proposed,
     }));
     // A competing device may already have created this daily session. Its data wins.

@@ -1,0 +1,27 @@
+name: Seven-point web compatibility
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'web-src/**'
+      - '.github/workflows/seven-points-web-validation.yml'
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - working-directory: web-src
+        run: |
+          npm run check:legacy
+          node --check src/features/native/sessions.js
+          node --check src/features/native/roster.js
+          node --check src/features/rc27/programs.js
+          node --test scripts/native-sessions.test.mjs

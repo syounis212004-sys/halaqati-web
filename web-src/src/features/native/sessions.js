@@ -17,7 +17,8 @@
   const TYPE_AR={tasmee:'تسميع',sard:'سرد',review:'مراجعة',test:'اختبار',tajweed:'التلاوة والتجويد',tilawah:'التلاوة والتجويد',lesson:'نشاط تربوي',other:'أخرى'};
   const typeAr=t=>TYPE_AR[t]||(t?'جلسة':'');
   window.sessionTypeAr=typeAr;
-  const MANUAL_TYPES=['tasmee','sard','review','test','tilawah','lesson','other'];
+  const MANUAL_TYPES=['tasmee','sard','test','tilawah','lesson','other'];
+  const FILTER_TYPES=[...MANUAL_TYPES,'review']; // historical sessions remain searchable
   const MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
   const monthKey=iso=>{const t=String(iso||'').trim();if(t.length<7||t[4]!=='-')return null;const y=+t.slice(0,4),m=+t.slice(5,7);return(m>=1&&m<=12&&y>=1900)?{y,m}:null};
   const mkNum=k=>k?k.y*12+k.m:0;
@@ -169,7 +170,7 @@
     return `<button type="button" class="ns-scopechip" onclick="nsTools()">${ic('Groups',18)}<span>${h(name)} · ${NS.archived?'الأرشيف':'الجلسات الحالية'}</span>${ic('ArrowDropDown',24)}</button>`;
   }
   function desktopFilters(){
-    const chips=[['all','الكل'],...MANUAL_TYPES.map(t=>[t,typeAr(t)])];
+    const chips=[['all','الكل'],...FILTER_TYPES.map(t=>[t,typeAr(t)])];
     return `${NX.search(NS.q,'بحث في الجلسات',{id:'nsSearch',oninput:'nsSearch(this.value)',cls:'ns-search'})}
       <div class="ns-typechips">${NX.chips(chips.map(([k,l])=>({label:h(l),selected:NS.type===k,check:false,onclick:`nsType('${k}')`})))}</div>`;
   }
@@ -243,7 +244,7 @@
   // ---------- today's session (openToday / openTodayFor) ----------
   function defaultTypeFor(x){
     const sp=x?.program_specialization;
-    if(sp==='tathbit')return 'review';
+    if(sp==='tathbit')return 'tasmee';
     if(['tilawah','tajweed_theory','tajweed_applied','noorani','ijazah','qiraat','reading_support','teacher_training'].includes(sp))return 'tilawah';
     if(['hifz','intensive_hifz','selected_surahs'].includes(sp))return 'tasmee';
     return ['tajweed','tilawah','training'].includes(x?.halaqa_type)?'tilawah':'tasmee';
@@ -312,18 +313,19 @@
   const hqOptions=(se)=>activeHalaqas().concat(se&&!activeHalaqas().some(x=>x.id===se.halaqa_id)&&hq(se.halaqa_id)?[hq(se.halaqa_id)]:[]).map(x=>({value:x.id,label:x.name||'حلقة'}));
   function typeGrid(sel,hid){
     const prog=isProg(hq(hid));
-    return MANUAL_TYPES.map(t=>{
-      const hide=prog?['tasmee','sard','review'].includes(t):t==='tilawah';
+    return [...MANUAL_TYPES,...(DLG.id&&sel==='review'?['review']:[])].map(t=>{
+      const hide=t==='review'?false:prog?['tasmee','sard'].includes(t):t==='tilawah';
       return `<button type="button" class="nx-chip ${sel===t?'on':''}" data-t="${t}" ${hide?'hidden':''} onclick="nsPickType('${t}')"><span>${h(typeAr(t))}</span></button>`;
     }).join('');
   }
   window.nsPickType=function(t){
+    if(t==='review'&&(!DLG.id||sessionRef(DLG.id)?.session_type!=='review'))return;
     DLG.type=t;document.querySelectorAll('#nsTypeGrid .nx-chip').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
     const a=q('nsActivity');if(a)a.hidden=t!=='lesson';
   };
   window.nsHalaqaChanged=function(){
     const hid=q('nsHq')?.value,prog=isProg(hq(hid));
-    document.querySelectorAll('#nsTypeGrid .nx-chip').forEach(b=>{b.hidden=prog?['tasmee','sard','review'].includes(b.dataset.t):b.dataset.t==='tilawah'});
+    document.querySelectorAll('#nsTypeGrid .nx-chip').forEach(b=>{b.hidden=b.dataset.t==='review'?!(DLG.id&&sessionRef(DLG.id)?.session_type==='review'):prog?['tasmee','sard'].includes(b.dataset.t):b.dataset.t==='tilawah'});
     if(!DLG.id&&['tajweed','tilawah','training','course'].includes(hq(hid)?.halaqa_type))DLG.type='tilawah';
     const cur=document.querySelector(`#nsTypeGrid .nx-chip[data-t="${DLG.type}"]`);
     if(!cur||cur.hidden){const ok=[...document.querySelectorAll('#nsTypeGrid .nx-chip')].find(b=>!b.hidden);if(ok)DLG.type=ok.dataset.t}
@@ -351,7 +353,7 @@
     const se=id?sessionRef(id):null;if(id&&!se)return say('الجلسة غير موجودة','error');
     const src=se||prefill||null,opts=hqOptions(se),first=opts[0]?.value||'';
     const hid=src?.halaqa_id||(scope().selectedId&&opts.some(o=>o.value===scope().selectedId)?scope().selectedId:first);
-    let type=src?.session_type||'tasmee';if(type==='tajweed')type='tilawah';
+    let type=src?.session_type||'tasmee';if(type==='tajweed')type='tilawah';if(!se&&type==='review')type='tasmee';
     if(!src&&['tajweed','tilawah','training','course'].includes(hq(hid)?.halaqa_type))type='tilawah';
     DLG={id:se?se.id:null,type};
     const arch=se&&isArch(se),title=se?(arch?'تعديل جلسة مؤرشفة':'تعديل بيانات الجلسة'):'جلسة جديدة';
