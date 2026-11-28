@@ -1,12 +1,12 @@
 {
-  "versionName": "2.91.15",
-  "versionCode": 29116,
+  "versionName": "2.91.18",
+  "versionCode": 29119,
   "apkUrl": "https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk",
-  "sha256": "461dac06324095f803dc6f0941c67fa5c5275077745a55b8296887c735eed741",
+  "sha256": "05f360a7e15c2e51cbda2a9a9773324305bb9bbe5997c123981cb4d34585b177",
   "native": true,
   "mandatory": false,
   "notes": [
-    "تظهر علامات الخطأ والتلقين فور تعليم الكلمات في المصحف.",
-    "تباين أوضح للخط الأزرق المتقطع في الوضع الداكن."
+    "تحسين إدارة الجلسات والطلاب والبرامج والتقارير.",
+    "حماية التقييمات والمزامنة من فقدان التعديلات المعلقة."
   ]
 }
