@@ -35,6 +35,33 @@ jobs:
         with:
           fetch-depth: 1
 
+      # Import the exact previously verified APK package, not a newly rebuilt APK.
+      # Keep the ZIP in main so scheduled Pages runs cannot revert to an older package.
+      - name: Import approved Halaqati v2.91.18 update package
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP=Halaqati-v2.91.18-publish-update.zip
+          if [ ! -f "$ZIP" ]; then
+            curl -fsSL --retry 4 --max-time 180 -o "$ZIP.part" \
+              "https://github.com/syounis212004-sys/halaqati-app/releases/download/v2.91.18/$ZIP"
+            echo "b20417f34bad0bbf75d341f36ca4d06cefd4dfd8399eb46ca647c6baf22362bd  $ZIP.part" | sha256sum -c -
+            mv "$ZIP.part" "$ZIP"
+          fi
+          echo "b20417f34bad0bbf75d341f36ca4d06cefd4dfd8399eb46ca647c6baf22362bd  $ZIP" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          with zipfile.ZipFile('Halaqati-v2.91.18-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              apk_hash=hashlib.sha256(z.read('Halaqati-latest.apk')).hexdigest()
+              meta=json.loads(z.read('version.json'))
+              assert apk_hash=='05f360a7e15c2e51cbda2a9a9773324305bb9bbe5997c123981cb4d34585b177'
+              assert meta['sha256']==apk_hash
+              assert meta['versionName']=='2.91.18' and int(meta['versionCode'])==29119
+              assert meta['mandatory'] is False
+              assert meta['apkUrl']=='https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk'
+          PY
+
       - name: Select newest publish-update package
         id: latest_update
         shell: bash
@@ -327,7 +354,7 @@ jobs:
           git config user.name "halaqati-release-bot"
           git config user.email "actions@github.com"
 
-          git add Halaqati-latest.apk version.json
+          git add Halaqati-latest.apk version.json Halaqati-v2.91.18-publish-update.zip
 
           if git diff --cached --quiet; then
             echo "Repository updater files are already on v$VERSION."

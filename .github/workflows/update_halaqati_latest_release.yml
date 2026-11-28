@@ -51,6 +51,30 @@ jobs:
           test -s "$APK"
           test -s /tmp/halaqati-release/version.json
 
+          export APK
+          # A scheduled sync must not overwrite a newer approved update or change
+          # the bytes behind an already published version code.
+          DECISION="$(python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          candidate=json.load(open('/tmp/halaqati-release/version.json'))
+          current=json.load(open('version.json'))
+          digest=hashlib.sha256(Path(os.environ['APK']).read_bytes()).hexdigest()
+          assert candidate['sha256']==digest, 'downloaded APK digest mismatch'
+          new=int(candidate['versionCode'])
+          old=int(current['versionCode'])
+          if new<old:
+              print('skip')
+          elif new==old and current['sha256']!=digest:
+              raise SystemExit('same version code with different APK bytes')
+          else:
+              print('publish')
+          PY
+          )"
+          if [ "$DECISION" = skip ]; then
+            echo "Ignoring older release; current updater remains unchanged."
+            exit 0
+          fi
           cp "$APK" Halaqati-latest.apk
           cp /tmp/halaqati-release/version.json version.json
 
