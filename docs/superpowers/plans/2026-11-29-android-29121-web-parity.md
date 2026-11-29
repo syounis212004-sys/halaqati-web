@@ -22,3 +22,11 @@ Ruling: reuse previous PR #23 exactly rather than rewrite; unrelated main releas
 - Approved workflows at 993546ad: compatibility run 46254674055 and Graphify run 46254674066 both concluded success. This is not a release/build certification.
 - Education rules ported from Android EducationScoreRules.kt at the pinned source ref. Local Node 22 regression: initial missing module failed; after implementation, 3/3 tests passed. Commits c9c6d5e and af09644; CI includes these tests in dd69c1c.
 - Education UI slider, server RPC, account-scoped offline persistence, bulk execution and guardian view remain outstanding; do not mark the education phase complete until integrated and verified.
+
+## Execution ledger — education UI and API
+
+- At 39b8d264, both approved workflow runs succeeded (46255234151 / 46255234198).
+- Re-read AGENTS.md, Graphify manifest, Ponytail, TDD and executing-plans; local git clone blocked by DNS. Graphify CLI could not run locally; use source manifest and existing CI. No browser verification or full suite run locally.
+- Read-only live Supabase metadata confirmed `educational_assessments` and `rc_save_education_score_v12(uuid, uuid, text, smallint, boolean)`; authenticated execute only, server verifies scope and attendance, `p_only_unrated` preserves existing ratings. No migration or user-data write executed.
+- New education API adapter tested in a temporary local Node 22 workspace: missing module RED, adapter GREEN (3/3 mocked contract tests). Added individual six-metric slider and explicitly confirmed bulk general score to existing native roster. Separate from legacy quiz and Quran points. CI adds adapter and scoped-membership tests plus main/roster syntax.
+- Ruling: new rating UI currently online-only and fails closed if account/session changes or network is unavailable; no unverified offline queue writes. Persistent account-scoped outbox, guardian read view, inline quick roster rating, browser/mobile/accessibility regression, full suite, other parity stages and publish are NOT complete. No merge/publish until verified.
