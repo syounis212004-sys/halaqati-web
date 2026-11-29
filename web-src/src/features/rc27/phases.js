@@ -15,10 +15,10 @@
   const ROUTE_NAS='reverse_surahs_forward_ayahs',ROUTE_BAQ='forward_surahs_forward_ayahs';
   const TYPE_AR={hifz:'حفظ',sard:'سرد',tathbit:'تثبيت'},ST_AR={draft:'مسودة',active:'جارية',completed:'مكتملة',archived:'مؤرشفة'},PS_AR={not_started:'لم تبدأ',active:'جارية',completed:'مكتملة',skipped:'مستثناة'};
   const GOAL_AR={pages:'صفحات',juz:'أجزاء',quran_range:'نطاق من القرآن',open:'مفتوح'};
-  const S={plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Set,at:0,loading:null,err:null};
+  const S={plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Map,at:0,loading:null,err:null};
 
   let phaseOwner=null;
-  function ensurePhaseOwner(){const user=state.user?.id||'';if(user===phaseOwner)return;phaseOwner=user;Object.assign(S,{plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Set,at:0,bulkAt:0,loading:null,err:null});loadSnap()}
+  function ensurePhaseOwner(){const user=state.user?.id||'';if(user===phaseOwner)return;phaseOwner=user;Object.assign(S,{plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Map,at:0,bulkAt:0,loading:null,err:null});loadSnap()}
   window.addEventListener('halaqati:reportchange',e=>{ensurePhaseOwner();const p=e.detail;if(!p?.studentId)return;const date=state.sessions.find(x=>x.id===p.sessionId)?.session_date||T0(),old=S.recs.get(p.studentId)||[];const rows=(p.rows||[]).map(r=>({...r.data,id:r.dbId,session_id:p.sessionId,session_date:date,_offline:true}));S.recs.set(p.studentId,[...old.filter(r=>r.session_id!==p.sessionId),...rows]);S.bulkAt=0});
   window.addEventListener('halaqati:sessionchange',e=>{S.at=0;S.bulkAt=0;if(e.detail?.structural&&navigator.onLine&&!state.offline){S.recs.clear();S.cardRecsLoaded.clear()}});
   // ================= engine (SmartPlanPhaseEngine) =================
@@ -364,7 +364,7 @@
   async function loadRecs(studentIds,forCard=false){
     ensurePhaseOwner();
     const owner=state.user?.id;
-    const need=studentIds.filter(id=>forCard?!S.cardRecsLoaded.has(id):!S.recs.has(id));if(!need.length)return;
+    const need=studentIds.filter(id=>forCard?Date.now()-(S.cardRecsLoaded.get(id)||0)>=60000:!S.recs.has(id));if(!need.length)return;
     const since=addDays(T0().slice(0,8)+'01',-190);
     for(let i=0;i<need.length;i+=15){
       const chunk=need.slice(i,i+15);
@@ -373,7 +373,7 @@
       if(!owner||owner!==state.user?.id||phaseOwner!==owner)throw Error('تغير الحساب أثناء تحميل التسميعات');
       chunk.forEach(id=>S.recs.set(id,[]));
       (data||[]).forEach(r=>{if(S.recs.has(r.student_id))S.recs.get(r.student_id).push({...r,session_date:r.sessions?.session_date})});
-      if(forCard)chunk.forEach(id=>S.cardRecsLoaded.add(id));
+      if(forCard)chunk.forEach(id=>S.cardRecsLoaded.set(id,Date.now()));
     }
   }
 
