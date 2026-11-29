@@ -356,8 +356,8 @@
           `${plain(r.pages_count)} ص · ${evalLabel(r.evaluation)} · ${r.mistakes||0} خطأ · ${r.prompts||0} تلقين · سلامة ${plain(safety)}%`;
         return `<div class="nr-rec">${ic('MenuBook',19)}<div class="nr-rec-t"><b>${h(actLabel(r.activity_type))} · ${h(recRangeText(r))}</b><span>${h(meta)}</span></div>
           ${v2Assessment(r)?`<button type="button" class="nx-iconbtn" title="تفاصيل التلاوة V2" aria-label="تفاصيل التلاوة V2" onclick="NSR.viewTilawahV2('${h(sid)}','${h(r.id)}')">${ic('Info',22)}</button>`:''}
-          ${closed?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>
-          <button type="button" class="nx-iconbtn nr-del" title="حذف التسميع" aria-label="حذف التسميع" onclick="NSR.delRec('${h(sid)}','${h(r.id)}')">${ic('DeleteOutline',22)}</button>`}
+          ${closed||v2Assessment(r)?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>`}
+          ${closed?'':`<button type="button" class="nx-iconbtn nr-del" title="حذف التسميع" aria-label="حذف التسميع" onclick="NSR.delRec('${h(sid)}','${h(r.id)}')">${ic('DeleteOutline',22)}</button>`}
         </div>`;
       }).join('');
     }else{
