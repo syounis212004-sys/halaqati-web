@@ -3,7 +3,7 @@
   "relationships": 7663,
   "source_files": 392,
   "external_modules": 1,
-  "source_tree": "588e3adddf26fbfc731a8ea4c2a348b01970135c",
+  "source_tree": "4778e3b589cd8d07e8909314a20ba3170efcd6ed",
   "graphify_version": "0.9.121",
   "directed": false,
   "documentation_mode": "CLI extraction; no external semantic API calls",
