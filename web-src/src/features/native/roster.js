@@ -815,7 +815,7 @@
     if(existing&&t==='tilawah')R.rec.mistakes=0;
     if(t==='tilawah'&&(!existing||v2Assessment(existing))){
       const D=R.rec,A=D.tl;D.account=uid();D.v2=true;D.revision=offlineUuid();D.clientId=existing?.id||offlineUuid();D.original=existing?ta:null;
-      A.marks=arr(ta.marks).map(m=>({...m}));A.ward_reviewed=typeof ta.ward_reviewed==='boolean'?ta.ward_reviewed:null;A.correction_adherence=Number.isInteger(ta.correction_adherence)?ta.correction_adherence:null;
+      A.marks=cloneJson(arr(ta.marks));A.ward_reviewed=typeof ta.ward_reviewed==='boolean'?ta.ward_reviewed:null;A.correction_adherence=Number.isInteger(ta.correction_adherence)?ta.correction_adherence:null;
       for(const [key,category] of [['jali_words','word'],['jali_letters','letter'],['jali_harakat','harakah']]){A['manual_'+key]=Math.max(0,Number(ta['manual_'+key]??(Number(ta[key]||0)-A.marks.filter(m=>m.category===category).reduce((n,m)=>n+(Number(m.occurrences)||0),0)))||0)}
       A.issues=new Set(arr(ta.manual_issue_keys??ta.issue_keys));A.previous_lookup_status=ta.previous_lookup_status||'unavailable';A.previous_issue_keys=arr(ta.previous_issue_keys);A.previous_marks=arr(ta.previous_marks);A.previous_record_id=ta.previous_record_id||null;A.followed_refs=arr(ta.followed_refs);D.previousAck=!!existing;
       if(!existing){drawRec();await loadPreviousTilawah(D);if(R.rec!==D||uid()!==D.account)return;}
@@ -921,8 +921,8 @@
     try{
       const tl=D.type==='tilawah';
       const dbId=D.clientId||D.existing?.id||offlineUuid();
-      const sd={mode:rg.mode||'ayahs',selected_juz:rg.selectedJuz||[],start_global:null,end_global:null,qcf_line_keys:rg.lineKeys||[],over_limit_pages:overLimitPagesOf(D),smart_plan_id:D.planId||null,smart_plan_type:D.planType||null,smart_plan_date:D.planId?(D.planDate||se.session_date):null};
-      if(tl&&D.v2){Object.assign(sd,D.existing?.selection_data||{},sd);sd.tilawah_assessment=v2Payload(D);sd.over_limit_pages=[];}
+      const sd={...(D.v2?D.existing?.selection_data||{}:{}),mode:rg.mode||'ayahs',selected_juz:rg.selectedJuz||[],start_global:null,end_global:null,qcf_line_keys:rg.lineKeys||[],over_limit_pages:overLimitPagesOf(D),smart_plan_id:D.planId||null,smart_plan_type:D.planType||null,smart_plan_date:D.planId?(D.planDate||se.session_date):null};
+      if(tl&&D.v2){sd.tilawah_assessment=v2Payload(D);sd.over_limit_pages=[];}
       else if(tl){const a=D.tl;sd.tilawah_assessment={version:1,riwayah:a.riwayah,lahn_jali:a.lahn_jali,lahn_khafi:a.lahn_khafi,makharij:a.makharij,tajweed:a.tajweed,waqf_ibtida:a.waqf_ibtida,fluency:a.fluency,issue_keys:[...a.issues].sort(),overall_score:tlScore(a),manual_teacher_assessment:true}}
       const data={session_id:se.id,student_id:D.sid,activity_type:D.type,input_method:rg.mode||'ayahs',start_surah:rg.startSurah||null,start_ayah:rg.startAyah||null,end_surah:rg.endSurah||null,end_ayah:rg.endAyah||null,start_page:rg.startPage||null,end_page:rg.endPage||null,pages_count:d.pages,ayahs_count:rg.ayahs||0,surahs_count:rg.surahs||0,mistakes:tl?(D.v2?sd.tilawah_assessment.lahn_jali:D.tl.lahn_jali+D.tl.lahn_khafi):D.mistakes,prompts:tl?0:D.prompts,teacher_note:(D.note||'').trim()||null,selected_surahs:rg.selectedSurahs||[],selection_data:sd,created_by:uid()};
       const wasEdit=!!D.existing;

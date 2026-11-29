@@ -5,7 +5,7 @@ const validId=id=>/^\d{1,3}:\d{1,3}:\d{1,3}$/.test(id||'')&&String(id).split(':'
 const validMark=m=>m&&Object.hasOwn(CATEGORIES,m.category)&&validId(m.word_id)&&Number.isInteger(m.page)&&m.page>=1&&m.page<=604&&Number.isInteger(m.occurrences)&&m.occurrences>=1&&m.occurrences<=99;
 export function addTilawahMarks(rows,ids,page,category){
  if(!Object.hasOwn(CATEGORIES,category)||!Number.isInteger(page)||page<1||page>604)throw Error('علامة غير صالحة');
- const next=rows.map(m=>({...m}));
+ const next=rows.map(m=>m&&typeof m==='object'?structuredClone(m):m);
  for(const id of new Set(ids)){
   if(!validId(id))throw Error('موضع الكلمة غير صالح');
   const mark_id=id+':'+category,i=next.findIndex(m=>validMark(m)&&m.word_id===id&&m.category===category),old=next[i];

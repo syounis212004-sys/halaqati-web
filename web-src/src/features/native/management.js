@@ -353,7 +353,7 @@ G.mbToggle=async function(sid,wanted){
   try{
     if(!online()||!hasDb())throw new Error('تعذر تعديل انتساب الطالب: يلزم اتصال بالإنترنت');
     const now=new Date().toISOString(),day=todayStr();
-    if(wanted)await chk(db.from('student_halaqa_memberships').upsert({student_id:sid,halaqa_id:MB.id,membership_type:'participant',status:'active',joined_at:day,ended_at:null,updated_at:now},{onConflict:'student_id,halaqa_id'}));
+    if(wanted){const r=await db.rpc('rc_enroll_student_v12',{p_student_id:sid,p_halaqa_id:MB.id,p_student:null,p_program_ids:[]});if(r.error)throw r.error;if(r.data?.ok!==true)throw Error('لم يؤكد الخادم العضوية')}
     else await chk(db.from('student_halaqa_memberships').update({status:'withdrawn',ended_at:day,updated_at:now}).eq('student_id',sid).eq('halaqa_id',MB.id));
     const rows=memRows().filter(m=>!(m.student_id===sid&&m.halaqa_id===MB.id));rows.push({student_id:sid,halaqa_id:MB.id,status:wanted?'active':'withdrawn',membership_type:'participant'});HQ.mem=rows;
     MB.busy=null;mbRender();soft2()

@@ -268,7 +268,7 @@
       clearTimeout(ui.pressTimer); closeKinds();
       var id = w.getAttribute('data-wid');
       ui.drag = { x: e.clientX, y: e.clientY, t: Date.now(), anchor: id, current: id, moved: false, long: false };
-      if (ui.tool === 'tap'&&!opts.tilawah) ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 450);
+      if (ui.tool === 'tap') {if(!opts.tilawah)ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 450);}
       else { try { linesEl.setPointerCapture(e.pointerId); } catch (_e) {} previewSpan([id]); }
     });
     linesEl.addEventListener('pointermove', function (e) {

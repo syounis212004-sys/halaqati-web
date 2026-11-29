@@ -44,8 +44,8 @@
     d.innerHTML=`<div class="card"><h3>مشاركو ${h(hq.name)} (${members.filter(m=>m.status==='active').length})</h3><div class="muted">أضف طلابًا من أي حلقة ليشاركوا في هذا البرنامج.</div></div>${rows||'<div class="empty">لا يوجد مشاركون بعد.</div>'}<div class="card"><b>إضافة مشارك</b><input class="input" id="rc27PartSearch" placeholder="ابحث باسم الطالب" value="${h(filter)}" onchange="rc27OpenParticipants('${hid}',this.value)"><div class="rc27-chips" style="margin-top:8px">${cand.map(s=>`<span class="rc27-chip" onclick="rc27AddMember('${hid}','${s.id}')">+ ${h(s.full_name)}</span>`).join('')||'<span class="muted">لا نتائج</span>'}</div></div><div class="form-actions"><button class="btn btn-ghost" onclick="rc27CloseDlg();loadAll(true).then(()=>render())">إغلاق</button></div>`;
   };
   window.rc27AddMember=async function(hid,sid){
-    const {error}=await db.from('student_halaqa_memberships').insert({student_id:sid,halaqa_id:hid,membership_type:'participant',status:'active'});
-    if(error)return toast('تعذرت الإضافة: '+(error.message||error));toast('تمت إضافة المشارك');rc27OpenParticipants(hid);
+    const {data,error}=await db.rpc('rc_enroll_student_v12',{p_student_id:sid,p_halaqa_id:hid,p_student:null,p_program_ids:[]});
+    if(error||data?.ok!==true)return toast('تعذرت الإضافة: '+(error?.message||'لم يؤكد الخادم العضوية'));toast('تمت إضافة المشارك');rc27OpenParticipants(hid);
   };
   window.rc27SetMember=async function(hid,mid,status){
     const {error}=await db.from('student_halaqa_memberships').update({status,ended_at:status==='active'?null:new Date().toISOString().slice(0,10)}).eq('id',mid);
@@ -71,8 +71,8 @@
     return {selectedId,overview,switcher,mixed,kind,hs};
   }
   window.rc27Scope=effective;
-  window.rc27SelectScope=function(v){const sc=saved();sc.halaqaId=v||null;save(sc);applyScope();render()};
-  window.rc27SelectKind=function(k){const sc=saved();sc.kind=k;sc.halaqaId=null;save(sc);applyScope();render()};
+  window.rc27SelectScope=function(v){const sc=saved();sc.halaqaId=v||null;save(sc);state.reportData=null;state.reportLoadedKey='';applyScope();render()};
+  window.rc27SelectKind=function(k){const sc=saved();sc.kind=k;sc.halaqaId=null;save(sc);state.reportData=null;state.reportLoadedKey='';applyScope();render()};
 
   function memberSet(hid){return new Set((RC.memberships||[]).filter(m=>m.halaqa_id===hid&&m.status==='active').map(m=>m.student_id))}
   function mergeBack(key,lastKey){
