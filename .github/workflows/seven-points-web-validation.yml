@@ -23,11 +23,14 @@ jobs:
           npm run check:legacy
           node --check src/features/native/sessions.js
           node --check src/main.js
+          node --check src/core/runtime.js
+          node --check src/landing/index.js
+          node --check src/landing/markup.js
           node --check src/features/native/roster.js
           node --check src/features/rc27/guardian.js
           node --check src/features/rc27/programs.js
           node --check src/features/native/management.js
-          node --test scripts/native-sessions.test.mjs scripts/session-schedule.test.mjs scripts/education-score.test.mjs scripts/education-api.test.mjs scripts/education-history.test.mjs scripts/roster-membership.test.mjs scripts/tilawah-v2.test.mjs scripts/scoped-membership.test.mjs
+          node --test scripts/native-sessions.test.mjs scripts/session-schedule.test.mjs scripts/education-score.test.mjs scripts/education-api.test.mjs scripts/education-history.test.mjs scripts/roster-membership.test.mjs scripts/tilawah-v2.test.mjs scripts/education-outbox.test.mjs scripts/scoped-membership.test.mjs
 
   vite-build:
     runs-on: ubuntu-24.04

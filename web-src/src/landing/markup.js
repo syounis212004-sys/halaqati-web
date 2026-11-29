@@ -83,7 +83,7 @@ const rolePanel = (r, i) => {
   const figs = platforms.flatMap((p) => screensFor(r.id, p).map((s, k) => figure(s, p === firstP && k === 0))).join('');
   return `<div class="hl-panel" role="tabpanel" id="hl-panel-${r.id}" aria-labelledby="hl-tab-${r.id}" ${i === 0 ? '' : 'hidden'} tabindex="0">
   <div class="hl-role-head"><p class="hl-lead">${r.lead}</p><ul class="hl-needs">${r.needs.map((n) => `<li>${ic('check')}<span>${n}</span></li>`).join('')}</ul></div>
-  <div class="hl-gal" data-role="${r.id}"><div class="hl-gal-bar">${seg}<div class="hl-chips2" role="group" aria-label="شاشات ${r.label}">${chips}</div></div><div class="hl-gal-body">${figs}</div></div>
+  <div class="hl-gal" data-role="${r.id}"><div class="hl-gal-bar">${seg}<div class="hl-chips2" role="group" aria-label="شاشات ${r.label}">${chips}</div></div><div class="hl-tour-controls" role="group" aria-label="جولة الشاشات"><button type="button" class="hl-btn hl-btn-ghost" data-tour-prev>السابق</button><span data-tour-status aria-live="polite"></span><button type="button" class="hl-btn hl-btn-ghost" data-tour-next>التالي</button></div><div class="hl-gal-body">${figs}</div></div>
 </div>`;
 };
 const track = (t) => `<article class="hl-path" data-hl-reveal><span class="hl-ico">${ic(ROLES.find((r) => r.id === t.role).icon)}</span><h3>${t.title}</h3><p class="hl-who">${t.who}</p><ul>${t.needs.map((n) => `<li>${ic('check')}<span>${n}</span></li>`).join('')}</ul><a class="hl-btn hl-btn-ghost" href="#hl-demo" data-role-jump="${t.role}">${t.cta}${ic('arrow')}</a></article>`;
