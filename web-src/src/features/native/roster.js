@@ -106,8 +106,10 @@
   const priority=s=>({UNMARKED:0,PRESENT:1,LATE:1,NOT_RECITED:2,RECITED:3,EXCUSED:4,ABSENT:5})[s];
 
   function studentsOf(se){
-    const rows=(typeof activeStudents==='function'?activeStudents():state.students||[]).filter(x=>x.halaqa_id===se.halaqa_id);
-    return rows;
+    const rows=typeof activeStudents==='function'?activeStudents():state.students||[];
+    const scoped=window.HalaqatiRosterMembership;
+    if(!scoped)return rows.filter(x=>x.halaqa_id===se.halaqa_id);
+    return scoped.studentsForSessionScope(rows,window.RC27?.memberships||[],se.halaqa_id);
   }
   function queueInfo(se){
     const out={queued:new Set(),blocked:new Set(),total:0};
