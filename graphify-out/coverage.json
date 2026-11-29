@@ -1,0 +1,20 @@
+{
+  "nodes": 4297,
+  "relationships": 7468,
+  "source_files": 369,
+  "external_modules": 1,
+  "source_tree": "c7a8ab914b6191830ca62b37e8e4e5f61de66294",
+  "graphify_version": "0.9.121",
+  "directed": false,
+  "documentation_mode": "CLI extraction; no external semantic API calls",
+  "semantic_nodes": 0,
+  "limitations": [
+    "Parser warnings may leave partial AST coverage; inspect actual build output",
+    "SQL without recognized definitions may have no symbol nodes",
+    "Documentation sections/links are indexed locally; only selected decisions have semantic enrichment",
+    "Codex PreToolUse hook is an official no-op; mandatory query-first policy is in AGENTS.md",
+    "Historical release ZIPs, generated/vendor assets, binaries and sensitive files are excluded"
+  ],
+  "semantic_api_calls": 0,
+  "host_agent_token_usage": "not available"
+}
