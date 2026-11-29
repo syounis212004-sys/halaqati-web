@@ -124,6 +124,58 @@ jobs:
           if [ "$CANDIDATE" != "$ZIP" ]; then mv "$CANDIDATE" "$ZIP"; fi
           echo "Verified signed optional 2.91.20 package imported."
 
+      # Explicitly approved by the owner after run 46244796439 passed all 17 gates.
+      - name: Import verified signed Halaqati v2.91.21
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ZIP=Halaqati-v2.91.21-publish-update.zip
+          META="$RUNNER_TEMP/halaqati-29121-release.json"
+          export ZIP META
+          for attempt in $(seq 1 24); do
+            status=$(curl -sSL --retry 3 --max-time 60 -o "$META" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/syounis212004-sys/halaqati-app/releases/tags/v2.91.21')
+            if [ "$status" = 200 ]; then
+              if python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert not r["draft"] and not r["prerelease"]; assert {"Halaqati-v2.91.21-release.apk","Halaqati-v2.91.21-publish-update.zip","version.json"} <= {a["name"] for a in r["assets"]}' "$META"; then break; fi
+            elif [ "$status" != 404 ]; then
+              echo "::error::Release API returned $status"; exit 1
+            fi
+            sleep 5
+          done
+          test "$status" = 200
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open(os.environ['META']))
+          assert r['tag_name']=='v2.91.21' and not r['draft'] and not r['prerelease']
+          assert r['target_commitish']=='748f9d2eda9363c412181004476dcf28d591ef5b'
+          assets={x['name']:x['digest'] for x in r['assets']}
+          assert assets['Halaqati-v2.91.21-release.apk']=='sha256:3131c6ad9b56eba750eed72cd31ae336428595e553fb665a1c2bbde6cf3e0d14'
+          assert assets[os.environ['ZIP']]=='sha256:6932560a9d15ef4756714e05592bbd81a7c119706a367524f78a05d1a96e81af'
+          assert assets['version.json']=='sha256:5d2818f7363c11e1f7be6da5f22bdf4757761455dfe72607e376fa1e5a92899c'
+          PY
+          if [ ! -f "$ZIP" ]; then
+            curl -fsSL --retry 4 --max-time 180 -o "$ZIP.part" "https://github.com/syounis212004-sys/halaqati-app/releases/download/v2.91.21/$ZIP"
+            echo "6932560a9d15ef4756714e05592bbd81a7c119706a367524f78a05d1a96e81af  $ZIP.part" | sha256sum -c -
+            mv "$ZIP.part" "$ZIP"
+          fi
+          echo "6932560a9d15ef4756714e05592bbd81a7c119706a367524f78a05d1a96e81af  $ZIP" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, json, os, zipfile
+          with zipfile.ZipFile(os.environ['ZIP']) as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              apk=z.read('Halaqati-latest.apk')
+              raw=z.read('version.json')
+              m=json.loads(raw)
+              assert hashlib.sha256(apk).hexdigest()=='3131c6ad9b56eba750eed72cd31ae336428595e553fb665a1c2bbde6cf3e0d14'
+              assert hashlib.sha256(raw).hexdigest()=='5d2818f7363c11e1f7be6da5f22bdf4757761455dfe72607e376fa1e5a92899c'
+              assert m['sha256']==hashlib.sha256(apk).hexdigest()
+              assert m['versionName']=='2.91.21' and m['versionCode']==29122
+              assert m['native'] is True and m['mandatory'] is False
+              assert m['apkUrl']=='https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk'
+          PY
+          echo "Verified signed optional 2.91.21 package imported."
+
       - name: Select newest publish-update package
         id: latest_update
         shell: bash
@@ -418,6 +470,7 @@ jobs:
 
           git add Halaqati-latest.apk version.json Halaqati-v2.91.19-publish-update.zip
           if [ -f Halaqati-v2.91.20-publish-update.zip ]; then git add Halaqati-v2.91.20-publish-update.zip; fi
+          git add Halaqati-v2.91.21-publish-update.zip
 
           if git diff --cached --quiet; then
             echo "Repository updater files are already on v$VERSION."
