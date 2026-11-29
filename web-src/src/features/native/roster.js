@@ -242,6 +242,7 @@
       if(se.status==='closed')items.push({label:'تعديل الجلسة',icon:'Edit',onclick:()=>NS.reopen()});
       else items.push({label:'رفع الجلسة',icon:'CloudUpload',onclick:()=>NS.upload()});
       items.push({label:'تعديل بيانات الجلسة',icon:'EditNote',onclick:()=>editSessionData(se.id)});
+      if(lesson&&se.status==='open')items.push({label:'تقييم تربوي جماعي',icon:'EmojiEvents',onclick:()=>NS.openEducationBulk()});
       if(lesson&&['weekly','biweekly'].includes(sessionActivityData(se).recurrence)&&typeof duplicateActivitySession==='function')items.push({label:'نسخ للموعد القادم',icon:'ContentCopy',onclick:()=>duplicateActivitySession(se.id)});
       items.push({label:'حذف الجلسة نهائياً',icon:'DeleteForever',danger:true,onclick:()=>NS.remove()});
     }
@@ -668,6 +669,29 @@
     try{const actual=await E.saveEducationRating(db,ctx.session,ctx.sid,key,score);if(!educationContextOk(ctx))return;ctx.scores[key]=actual;
       const label=$id('nrEduLabel-'+key),slider=$id('nrEdu-'+key);if(label)label.textContent=`${actual}/5 · ${E.educationScoreLabel(actual)}`;if(slider)slider.value=String(actual);snack('تم حفظ التقييم');
     }catch(e){if(educationContextOk(ctx))toast(e.message||'لم يتم حفظ التقييم؛ أعد المحاولة')}finally{ctx.busy=false}
+  };
+
+  NS.openEducationBulk=function(){
+    const se=curSession(),E=window.HalaqatiEducation;
+    if(!E||!se||!isLesson(se)||se.status!=='open'||!canManage()||!rosterOk(se.id))return;
+    if(!educationOnline()||isLocalSessionId(se.id))return toast('يلزم اتصال ومزامنة الجلسة قبل التقييم الجماعي');
+    const ids=studentsOf(se).filter(st=>E.educationEligible(attOf(st.id)?.status)).map(st=>st.id);
+    if(!ids.length)return toast('لا يوجد طلاب حاضرون أو متأخرون للتقييم');
+    const ctx={account:uid(),session:se.id,ids,busy:false};R.education=ctx;
+    const body=NX.notice(`سيُطبّق التقييم العام على غير المقيّمين فقط من ${ids.length} طالب حاضر أو متأخر، ولن يستبدل أي تقييم محفوظ.`, 'info')+`<label for="nrEduBulk"><b>التقييم العام</b></label><input id="nrEduBulk" type="range" min="1" max="5" step="1" value="3" aria-label="التقييم العام الجماعي" oninput="document.getElementById('nrEduBulkLabel').textContent=this.value+'/5'" style="width:100%"><p id="nrEduBulkLabel" aria-live="polite">3/5</p>`;
+    NX.dialog('nrEduBulkDlg','تقييم جماعي',body,{cls:'nr-dlg-mid',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('nrEduBulkDlg')"})}${NX.btn('تأكيد التقييم الجماعي',{onclick:'NSR.saveEducationBulk()'})}`});
+  };
+  NS.saveEducationBulk=async function(){
+    const ctx=R.education,E=window.HalaqatiEducation,se=curSession();
+    if(!ctx?.ids||ctx.busy||!educationContextOk(ctx)||!$id('nrEduBulkDlg')?.open||!educationOnline()||!canManage()||se.status!=='open'||!isLesson(se))return;
+    const score=Number($id('nrEduBulk')?.value);if(!E.validEducationScore('general',score))return;
+    ctx.busy=true;let confirmed=0,failed=0;
+    try{for(const sid of ctx.ids){
+      if(!educationContextOk(ctx)||!$id('nrEduBulkDlg')?.open||!educationOnline()||!canManage()||curSession()?.status!=='open')break;
+      if(!E.educationEligible(attOf(sid)?.status)){failed++;continue}
+      try{await E.saveEducationRating(db,ctx.session,sid,'general',score,true);confirmed++}catch(e){failed++}
+    }}finally{ctx.busy=false}
+    if(educationContextOk(ctx)){NX.closeDialog('nrEduBulkDlg');toast(`أكد الخادم ${confirmed} تقييمًا (مع الحفاظ على الدرجات السابقة)، وتعذر أو لم يُرسل ${ctx.ids.length-confirmed}.`)}
   };
 
   // ---- activity (lesson) participation
