@@ -122,7 +122,7 @@ export function landingHtml({ version = '' } = {}) {
     <p class="hl-pill">${ic('wifioff')}تعمل بلا إنترنت أيضًا</p>
     <h1 id="hl-h1">حلقتك كلها <span>في مكان واحد</span></h1>
     <p class="hl-sub">منصة عربية لإدارة حلقات تحفيظ القرآن الكريم: التسميع والخطط والحضور والتقارير ومتابعة أولياء الأمور، على الجوال والحاسوب وأندرويد.</p>
-    <div class="hl-cta"><button class="hl-btn hl-btn-solid hl-btn-lg" type="button" data-hl-signup>ابدأ الآن${ic('arrow')}</button><a class="hl-btn hl-btn-ghost hl-btn-lg" href="#hl-demo">استكشف المنصة</a></div>
+    <div class="hl-cta"><button class="hl-btn hl-btn-solid hl-btn-lg" type="button" data-hl-signup>ابدأ الآن${ic('arrow')}</button><button type="button" class="hl-btn hl-btn-ghost hl-btn-lg" data-hl-tour>الجولة التعريفية التفاعلية</button><a class="hl-btn hl-btn-ghost" href="#hl-demo">استكشف المنصة</a></div>
     <p class="hl-note">إنشاء الحساب مجاني ويحتاج اعتماد مسؤول النظام قبل الدخول.</p>
   </div>
   <div class="hl-stage">
@@ -136,6 +136,7 @@ export function landingHtml({ version = '' } = {}) {
   <div class="hl-paths-grid">${TRACKS.map(track).join('')}</div>
 </div></section>
 
+<dialog id="hlTour" class="hl-tour" dir="rtl" aria-label="الجولة التعريفية لحلقاتي"><header><b>حلقاتي · دليل الاستخدام</b><span data-tour-count aria-live="polite"></span><button type="button" class="hl-btn hl-btn-ghost" data-tour-skip>تخطي</button></header><div data-tour-body></div><footer><button type="button" class="hl-btn hl-btn-ghost" data-tour-back>السابق</button><button type="button" class="hl-btn hl-btn-solid" data-tour-forward>التالي</button><button type="button" class="hl-btn hl-btn-ghost" data-tour-login>تسجيل الدخول</button><button type="button" class="hl-btn hl-btn-ghost" data-tour-signup>إنشاء حساب</button></footer></dialog>
 <section class="hl-sec hl-alt" id="hl-demo" aria-labelledby="hl-demo-h"><div class="hl-wrap">
   <div class="hl-head"><h2 id="hl-demo-h">استكشف المنصة</h2><p class="hl-lead">لقطات حقيقية من التطبيق ببيانات تجريبية. اختر دورك، ثم الشاشة، واضغط على الأرقام لتعرف ما تفعله.</p></div>
   <div class="hl-roles"><div class="hl-tabs" role="tablist" aria-label="الأدوار" id="hl-rtabs">${ROLES.map(roleTab).join('')}</div><div class="hl-panels" id="hl-rpanels">${ROLES.map(rolePanel).join('')}</div></div>

@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {tourPages,tourStep} from '../src/landing/tour-model.mjs';import {ROLES,SCREENS} from '../src/landing/content.js';
+test('general tour precedes role-specific real screen sequence',()=>{assert.equal(tourPages(null).length,3);for(const r of ROLES){const p=tourPages(r.id);assert.ok(p.length>3);assert.equal(p.at(-1).role,r.id);assert.ok(p.at(-1).interactive);assert.ok(p.filter(x=>x.shot).every(x=>SCREENS.some(s=>s.id===x.shot)));}});
+test('tour navigation clamps to actual pages',()=>{assert.equal(tourStep(0,-1,3),0);assert.equal(tourStep(2,1,3),2);assert.equal(tourStep(0,1,3),1);});

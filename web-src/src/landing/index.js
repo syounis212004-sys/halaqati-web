@@ -1,6 +1,7 @@
 /* Hydrates the static landing markup (see markup.js). Lazy chunk: never loaded for signed-in users.
    GSAP + ScrollTrigger are imported on demand, only when motion is allowed; without them every section is already in its final state. */
 import { createDemo, recite, summary, DEMO_STUDENTS, TOTAL_PAGES } from './demo.js';
+import {mountGuidedTour} from './tour.js';
 
 /* lifecycle: one controller for listeners, a list for observers, one gsap context for motion */
 const life = new AbortController();
@@ -233,6 +234,7 @@ export async function mountLanding({ openApp }) {
   setupFaq(root);
   setupGallery(root);
   setupDemo(root);
+  cleanup.push(mountGuidedTour(root,openApp,reduced));
   /* GSAP is fetched on the first sign of interaction (or after 6s), keeping the initial load and main thread free */
   let started = false;
   const start = async () => {
