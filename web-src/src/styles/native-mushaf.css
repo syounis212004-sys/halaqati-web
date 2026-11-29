@@ -422,3 +422,5 @@ body.dark .hm-jump-dlg button:focus-visible, body.dark .hm-jump-dlg input:focus-
 .hm-mushaf-root .hm-word.is-mistake { box-shadow: inset 0 -2px 0 var(--hm-mark-mistake); }
 .hm-mushaf-root .hm-word.is-prompt { outline: 2px dashed var(--hm-mark-prompt); outline-offset: -1px; }
 .hm-mushaf-root .hm-word.is-prompt:focus-visible { outline: 3px solid var(--hm-accent); outline-offset: 2px; }
+
+.hm-tilawah-category{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}.hm-tilawah-category select{color:var(--hm-surface-ink);background:var(--hm-surface);border:1px solid var(--hm-surface-line);padding:6px;border-radius:8px}.hm-mushaf-root .hm-word.is-corrected{outline:2px dotted var(--hm-accent);outline-offset:-1px}

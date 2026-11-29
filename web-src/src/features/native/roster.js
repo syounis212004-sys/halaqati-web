@@ -356,7 +356,7 @@
           `${plain(r.pages_count)} ص · ${evalLabel(r.evaluation)} · ${r.mistakes||0} خطأ · ${r.prompts||0} تلقين · سلامة ${plain(safety)}%`;
         return `<div class="nr-rec">${ic('MenuBook',19)}<div class="nr-rec-t"><b>${h(actLabel(r.activity_type))} · ${h(recRangeText(r))}</b><span>${h(meta)}</span></div>
           ${v2Assessment(r)?`<button type="button" class="nx-iconbtn" title="تفاصيل التلاوة V2" aria-label="تفاصيل التلاوة V2" onclick="NSR.viewTilawahV2('${h(sid)}','${h(r.id)}')">${ic('Info',22)}</button>`:''}
-          ${closed||v2Assessment(r)?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>`}
+          ${closed?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>`}
           ${closed?'':`<button type="button" class="nx-iconbtn nr-del" title="حذف التسميع" aria-label="حذف التسميع" onclick="NSR.delRec('${h(sid)}','${h(r.id)}')">${ic('DeleteOutline',22)}</button>`}
         </div>`;
       }).join('');
@@ -801,7 +801,7 @@
     if(!program)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
     const t=canonType(existing?.activity_type||type||defaultType(se,st));
-    if(v2Assessment(existing))return NS.viewTilawahV2(sid,existing.id);
+    if(v2Assessment(existing)&&(!existing.selection_data?.tilawah_assessment?.revision||existing._offline||readOfflineQueue().some(op=>op.type==='report'&&op.payload?.rows?.some(row=>row.dbId===existing.id))))return toast('زامن التقييم المحفوظ أولًا قبل تعديله');
     if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
     if(program&&!['tilawah','test'].includes(t))return toast('جلسات البرامج تقبل التلاوة والاختبار فقط');
     const snap=existing||program?null:snapshotFor(sid,t,se.session_date,planId);
@@ -813,16 +813,26 @@
       planId:program?null:existing?.selection_data?.smart_plan_id||(t==='tilawah'?null:useSnap?.plan?.id)||null,planType:program?null:existing?.selection_data?.smart_plan_type||(t==='tilawah'?null:useSnap?.plan?.plan_type)||null,planDate:existing?.selection_data?.smart_plan_date||se.session_date,
       tl:{riwayah:ta.riwayah||'hafs',lahn_jali:Math.max(0,+ta.lahn_jali||0),lahn_khafi:Math.max(0,+ta.lahn_khafi||0),makharij:clamp(ta.makharij,5),tajweed:clamp(ta.tajweed,5),waqf_ibtida:clamp(ta.waqf_ibtida,5),fluency:clamp(ta.fluency,5),issues:new Set(arr(ta.issue_keys))}};
     if(existing&&t==='tilawah')R.rec.mistakes=0;
+    if(t==='tilawah'&&(!existing||v2Assessment(existing))){
+      const D=R.rec,A=D.tl;D.account=uid();D.v2=true;D.revision=offlineUuid();D.clientId=existing?.id||offlineUuid();D.original=existing?ta:null;
+      A.marks=arr(ta.marks).map(m=>({...m}));A.ward_reviewed=typeof ta.ward_reviewed==='boolean'?ta.ward_reviewed:null;A.correction_adherence=Number.isInteger(ta.correction_adherence)?ta.correction_adherence:null;
+      for(const [key,category] of [['jali_words','word'],['jali_letters','letter'],['jali_harakat','harakah']]){A['manual_'+key]=Math.max(0,Number(ta['manual_'+key]??(Number(ta[key]||0)-A.marks.filter(m=>m.category===category).reduce((n,m)=>n+(Number(m.occurrences)||0),0)))||0)}
+      A.issues=new Set(arr(ta.manual_issue_keys??ta.issue_keys));A.previous_lookup_status=ta.previous_lookup_status||'unavailable';A.previous_issue_keys=arr(ta.previous_issue_keys);A.previous_marks=arr(ta.previous_marks);A.previous_record_id=ta.previous_record_id||null;A.followed_refs=arr(ta.followed_refs);D.previousAck=!!existing;
+      if(!existing){drawRec();await loadPreviousTilawah(D);if(R.rec!==D||uid()!==D.account)return;}
+    }
     drawRec();
   }
   const clamp=(v,d)=>{v=Number(v);return v>=1&&v<=5?Math.round(v):d};
   const tlScore=a=>Math.round(Math.max(0,Math.min(100,((a.makharij+a.tajweed+a.waqf_ibtida+a.fluency)/20)*100-a.lahn_jali*8-a.lahn_khafi*3))*10)/10;
+  async function loadPreviousTilawah(D){const A=D.tl;D.previousLoading=true;partialRec();try{if(!state.networkVerified||!navigator.onLine||isLocalSessionId(D.seId))throw Error('offline');const r=await db.rpc('rc_tilawah_previous_v2',{p_session_id:D.seId,p_student_ids:[D.sid]});if(r.error)throw r.error;const row=arr(r.data).find(x=>x.student_id===D.sid);if(!row)throw Error('not authorized');if(R.rec!==D||uid()!==D.account)return;A.previous_record_id=row.record_id||null;A.previous_marks=arr(row.assessment?.marks);A.previous_issue_keys=arr(row.assessment?.issue_keys);A.previous_lookup_status='available';}catch(e){A.previous_lookup_status='unavailable';}finally{D.previousLoading=false;}}
+  const v2Ready=D=>!D.v2||(!D.previousLoading&&(D.tl.previous_lookup_status==='available'||D.previousAck)&&typeof D.tl.ward_reviewed==='boolean'&&(!D.tl.previous_issue_keys.length||Number.isInteger(D.tl.correction_adherence)));
+  function v2Payload(D,preview=false){const A=D.tl;return window.HalaqatiTilawahV2.makeTilawahV2({...A,ward_reviewed:preview?A.ward_reviewed===true:A.ward_reviewed,manual_issue_keys:[...A.issues],correction_adherence:A.previous_issue_keys.length?A.correction_adherence:null},D.original,D.revision)}
   const tlEval=s=>s>=90?'excellent':s>=80?'very_good':s>=70?'good':'repeat';
   // pages that went over the circle's per-page limit while marking on the mushaf (saved so the server grades the same way)
   const overLimitPagesOf=D=>D?.mushaf?D.mushaf.overLimitPages().map(o=>o.page):(Array.isArray(D?.existing?.selection_data?.over_limit_pages)?D.existing.selection_data.over_limit_pages:[]);
   function recDerived(){
     const D=R.rec,pages=D.range?.pages||0;
-    if(D.type==='tilawah'){const s=tlScore(D.tl);return {pages,safety:s,ev:tlEval(s),tilawah:true}}
+    if(D.type==='tilawah'){let s=0;try{s=D.v2?v2Payload(D,true).overall_score:tlScore(D.tl)}catch(e){}return {pages,safety:s,ev:tlEval(s),tilawah:true}}
     let v;try{v=computeRecitationV6({pages_count:pages,mistakes:D.mistakes,prompts:D.prompts,selection_data:{qcf_line_keys:D.range?.lineKeys||[],over_limit_pages:overLimitPagesOf(D)}})}catch(_e){v={safety_percentage:0,evaluation:'not_rated'}}
     return {pages,safety:v.safety_percentage,ev:pages>0?v.evaluation:'not_rated',tilawah:false};
   }
@@ -838,9 +848,12 @@
     const rangeCard=`<section class="nr-range"><div class="nr-range-h"><span class="nr-range-i">${ic('MenuBook',24)}</span><div><small>المقرر القرآني</small><b>${h(label||'لم يتم اختيار نطاق بعد')}</b></div></div>
       ${d.pages>0.0001?`<div class="nr-pills">${NX.pill(`${plain(d.pages)} صفحة`,'info')}${rg?.ayahs?NX.pill(`${rg.ayahs} آية`,'info'):''}</div>`:''}
       ${NX.btn(label?'تعديل المقرر':'اختيار المقرر من المصحف',{icon:'AutoStories',full:true,onclick:'NSR.openPicker()'})}
-      ${rg&&!d.tilawah&&window.HalaqatiMushaf?NX.btn('تعليم الأخطاء والتلقين على المصحف',{icon:'Edit',full:true,kind:'outlined',onclick:'NSR.openMushaf()'}):''}</section>`;
+      ${rg&&(!d.tilawah||D.v2)&&window.HalaqatiMushaf?NX.btn(D.v2?'تعليم أخطاء التلاوة على المصحف':'تعليم الأخطاء والتلقين على المصحف',{icon:'Edit',full:true,kind:'outlined',onclick:'NSR.openMushaf()'}):''}</section>`;
     let mid;
-    if(d.tilawah){
+    if(d.tilawah&&D.v2){
+      const a=D.tl,V=window.HalaqatiTilawahV2;
+      mid=`<section class="nr-tilawah"><h4>تقييم التلاوة V2 · حفص</h4>${NX.notice('تقييم يدوي مستقل عن أخطاء الحفظ. العلامة المصححة تبقى ضمن العدد التاريخي.','info')}<div class="nr-cnt-row">${[['manual_jali_words','أخطاء الكلمات'],['manual_jali_letters','أخطاء الحروف'],['manual_jali_harakat','أخطاء الحركات']].map(([k,l])=>counter(l,a[k],"tlCnt('"+k+"',-1)","tlCnt('"+k+"',1)")).join('')}</div>${RATINGS.slice(0,3).map(([k,l])=>`<div class="nr-rate"><label for="nrR_${k}"><span>${l}</span><b id="nrRv_${k}">${a[k]}/5</b></label><input id="nrR_${k}" type="range" min="1" max="5" step="1" value="${a[k]}" oninput="NSR.tl('${k}',+this.value,true)"></div>`).join('')}<b>هل تمت مراجعة الورد؟</b><div class="nr-chipgrid">${NX.chip('نعم',{selected:a.ward_reviewed===true,onclick:"NSR.tl('ward_reviewed',true)"})}${NX.chip('لا',{selected:a.ward_reviewed===false,onclick:"NSR.tl('ward_reviewed',false)"})}</div><h4>التصحيحات السابقة</h4>${D.previousLoading?'جارٍ التحميل…':a.previous_lookup_status!=='available'?`<p>تعذر تحميل التصحيحات السابقة.</p><label><input type="checkbox" ${D.previousAck?'checked':''} onchange="NSR.R.rec.previousAck=this.checked;NSR.refreshV2()"> أتابع دون بيانات سابقة</label>${NX.btn('إعادة المحاولة',{kind:'outlined',onclick:'NSR.retryPrevious()'})}`:a.previous_issue_keys.length?`<p>${a.previous_issue_keys.map(k=>h(V.CATEGORIES[k]||k)).join('، ')}</p><label>الالتزام بالتصحيح <select onchange="NSR.tl('correction_adherence',this.value===''?null:+this.value)"><option value="">اختر</option>${[0,1,2,3,4,5].map(n=>`<option value="${n}" ${a.correction_adherence===n?'selected':''}>${n}/5</option>`).join('')}</select></label>`:'<p>لا توجد تصحيحات سابقة متاحة.</p>'}${a.previous_marks.map((m,i)=>m?.mark_id&&m.correction_state!=='corrected'?`<label class="nr-rec"><input type="checkbox" ${a.followed_refs.includes(a.previous_record_id+':'+m.mark_id)?'checked':''} onchange="NSR.followMark(${i},this.checked)"> متابعة ${h(V.CATEGORIES[m.category]||m.category)} · ص ${h(m.page)} · ${h(m.word_id)}</label>`:'').join('')}<h4>علامات الجلسة (${a.marks.length})</h4>${a.marks.map((m,i)=>m?.mark_id&&Object.hasOwn(V.CATEGORIES,m.category)?`<div class="nr-rec"><div class="nr-rec-t"><b>${h(V.CATEGORIES[m.category])} · ${h(m.word_id)}</b><span>ص ${h(m.page)} · ${h(m.occurrences)} · ${m.correction_state==='corrected'?'مصححة':'مفتوحة'}</span></div>${NX.btn(m.correction_state==='corrected'?'إلغاء التصحيح':'تصحيح',{kind:'outlined',onclick:`NSR.correctMark(${i})`})}${NX.btn('حذف',{kind:'text',onclick:`NSR.eraseMark(${i})`})}</div>`:'<p>علامة من إصدار آخر محفوظة دون تعديل.</p>').join('')}<b>مواضع متابعة يدوية</b><div class="nr-chipgrid">${Object.entries(V.CATEGORIES).map(([k,l])=>NX.chip(l,{selected:a.issues.has(k),check:false,onclick:`NSR.tlIssue('${k}')`})).join('')}</div></section>`;
+    }else if(d.tilawah){
       const a=D.tl;
       mid=`<section class="nr-tilawah"><h4>تقييم التلاوة</h4><p class="nr-hint">تقييم يدوي من المحفّظ؛ لا يعتمد على كشف آلي لأحكام التجويد.</p>
         <b class="nr-lab">الرواية / القراءة</b><div class="nr-chipgrid">${RIWAYAH.map(([k,l])=>NX.chip(l,{selected:a.riwayah===k,check:false,onclick:`NSR.tl('riwayah','${k}')`})).join('')}</div>
@@ -861,7 +874,7 @@
     const D=R.rec,d=recDerived();
     return `${D.existing?`<button type="button" class="nx-btn nx-text nr-del-btn" ${D.saving?'disabled':''} onclick="NSR.delFromDlg()">${ic('DeleteOutline',18)}<span>حذف</span></button>`:''}
       ${NX.btn('إلغاء',{kind:'outlined',disabled:D.saving,onclick:"NX.closeDialog('nrRecDlg')",cls:'nr-f-cancel'})}
-      <button type="button" id="nrRecSave" class="nx-btn nx-filled nr-f-save" ${(D.saving||!(d.pages>0))?'disabled':''} onclick="NSR.saveRec()">${ic('Save',18)}<span>${D.saving?'جارٍ الحفظ…':D.existing?'حفظ التعديل':'حفظ التسميع'}</span></button>`;
+      <button type="button" id="nrRecSave" class="nx-btn nx-filled nr-f-save" ${(D.saving||!(d.pages>0)||!v2Ready(D))?'disabled':''} onclick="NSR.saveRec()">${ic('Save',18)}<span>${D.saving?'جارٍ الحفظ…':D.existing?'حفظ التعديل':'حفظ التسميع'}</span></button>`;
   }
   function drawRec(){
     const D=R.rec,st=studentOf(D.sid);
@@ -870,10 +883,10 @@
   function partialRec(){
     const D=R.rec;if(!D)return;const d=recDerived();
     const ev=$id('nrEval');if(ev)ev.outerHTML=evalCard(d);
-    const btn=$id('nrRecSave');if(btn)btn.disabled=D.saving||!(d.pages>0);
+    const btn=$id('nrRecSave');if(btn)btn.disabled=D.saving||!(d.pages>0)||!v2Ready(D);
   }
   NS.setType=function(k){
-    const D=R.rec;if(!matchesSession(sessionOf(D.seId)?.session_type,k)&&k!==D.type)return;D.note=$id('nrRecNote')?.value??D.note;D.type=k;
+    const D=R.rec;if(D.v2&&k!==D.type)return toast('افتح تسميعًا مستقلاً لتغيير نوع النشاط');if(!matchesSession(sessionOf(D.seId)?.session_type,k)&&k!==D.type)return;D.note=$id('nrRecNote')?.value??D.note;D.type=k;
     // switching the activity discards the picked range (Android: selectedQuranRange=null, pages=0) unless it came from the plan; re-apply the plan duty when one exists
     D.range=null;D.planId=null;D.planType=null;D.mushaf=null;
     if(!D.existing&&k!=='tilawah'){
@@ -888,6 +901,11 @@
     if(live){const o=$id('nrRv_'+key);if(o)o.textContent=val+'/5';partialRec();return}
     drawRec();
   };
+  NS.refreshV2=()=>partialRec();
+  NS.retryPrevious=async()=>{const D=R.rec;if(!D?.v2||D.previousLoading)return;await loadPreviousTilawah(D);if(R.rec===D)drawRec()};
+  NS.followMark=(i,on)=>{const A=R.rec.tl,m=A.previous_marks[i];if(!m?.mark_id||!A.previous_record_id)return;const ref=A.previous_record_id+':'+m.mark_id;A.followed_refs=A.followed_refs.filter(x=>x!==ref);if(on)A.followed_refs.push(ref)};
+  NS.correctMark=i=>{const A=R.rec.tl,m=A.marks[i];if(m?.mark_id)A.marks=window.HalaqatiTilawahV2.toggleTilawahCorrection(A.marks,m.mark_id);drawRec()};
+  NS.eraseMark=i=>{const A=R.rec.tl,m=A.marks[i];if(m?.mark_id&&Object.hasOwn(window.HalaqatiTilawahV2.CATEGORIES,m.category))A.marks=A.marks.filter((x,j)=>i!==j);drawRec()};
   NS.tlCnt=function(key,delta){const a=R.rec.tl;a[key]=Math.max(0,a[key]+delta);drawRec()};
   NS.tlIssue=function(k){const s=R.rec.tl.issues;s.has(k)?s.delete(k):s.add(k);drawRec()};
   NS.delFromDlg=function(){const D=R.rec;if(!D?.existing)return;NX.closeDialog('nrRecDlg');NS.delRec(D.sid,D.existing.id)};
@@ -896,15 +914,17 @@
     const D=R.rec;if(!D||D.saving)return;
     D.note=$id('nrRecNote')?.value??D.note;
     const se=sessionOf(D.seId),st=studentOf(D.sid),d=recDerived(),rg=D.range;
-    if(!(d.pages>0))return;
+    if(!(d.pages>0)||!v2Ready(D))return;
+    if(D.v2&&(!canManage()||uid()!==D.account||se?.status!=='open'))return toast('تغير الحساب أو حالة الجلسة');
     if(!D.existing&&!matchesSession(se.session_type,D.type))return toast('نوع التسميع لا يطابق نوع الجلسة');
     D.error=null;
     try{
       const tl=D.type==='tilawah';
-      const dbId=D.existing?.id||offlineUuid();
+      const dbId=D.clientId||D.existing?.id||offlineUuid();
       const sd={mode:rg.mode||'ayahs',selected_juz:rg.selectedJuz||[],start_global:null,end_global:null,qcf_line_keys:rg.lineKeys||[],over_limit_pages:overLimitPagesOf(D),smart_plan_id:D.planId||null,smart_plan_type:D.planType||null,smart_plan_date:D.planId?(D.planDate||se.session_date):null};
-      if(tl){const a=D.tl;sd.tilawah_assessment={version:1,riwayah:a.riwayah,lahn_jali:a.lahn_jali,lahn_khafi:a.lahn_khafi,makharij:a.makharij,tajweed:a.tajweed,waqf_ibtida:a.waqf_ibtida,fluency:a.fluency,issue_keys:[...a.issues].sort(),overall_score:tlScore(a),manual_teacher_assessment:true}}
-      const data={session_id:se.id,student_id:D.sid,activity_type:D.type,input_method:rg.mode||'ayahs',start_surah:rg.startSurah||null,start_ayah:rg.startAyah||null,end_surah:rg.endSurah||null,end_ayah:rg.endAyah||null,start_page:rg.startPage||null,end_page:rg.endPage||null,pages_count:d.pages,ayahs_count:rg.ayahs||0,surahs_count:rg.surahs||0,mistakes:tl?D.tl.lahn_jali+D.tl.lahn_khafi:D.mistakes,prompts:tl?0:D.prompts,teacher_note:(D.note||'').trim()||null,selected_surahs:rg.selectedSurahs||[],selection_data:sd,created_by:uid()};
+      if(tl&&D.v2){Object.assign(sd,D.existing?.selection_data||{},sd);sd.tilawah_assessment=v2Payload(D);sd.over_limit_pages=[];}
+      else if(tl){const a=D.tl;sd.tilawah_assessment={version:1,riwayah:a.riwayah,lahn_jali:a.lahn_jali,lahn_khafi:a.lahn_khafi,makharij:a.makharij,tajweed:a.tajweed,waqf_ibtida:a.waqf_ibtida,fluency:a.fluency,issue_keys:[...a.issues].sort(),overall_score:tlScore(a),manual_teacher_assessment:true}}
+      const data={session_id:se.id,student_id:D.sid,activity_type:D.type,input_method:rg.mode||'ayahs',start_surah:rg.startSurah||null,start_ayah:rg.startAyah||null,end_surah:rg.endSurah||null,end_ayah:rg.endAyah||null,start_page:rg.startPage||null,end_page:rg.endPage||null,pages_count:d.pages,ayahs_count:rg.ayahs||0,surahs_count:rg.surahs||0,mistakes:tl?(D.v2?sd.tilawah_assessment.lahn_jali:D.tl.lahn_jali+D.tl.lahn_khafi):D.mistakes,prompts:tl?0:D.prompts,teacher_note:(D.note||'').trim()||null,selected_surahs:rg.selectedSurahs||[],selection_data:sd,created_by:uid()};
       const wasEdit=!!D.existing;
       const rows=[];
       const others=recsOf(D.sid);
@@ -1068,6 +1088,7 @@
     mushafView=window.HalaqatiMushaf.mount($id('nrMushafHost'),{
       session:D.mushaf,
       getRange:()=>D.range,
+      tilawah:D.v2?{categories:window.HalaqatiTilawahV2.CATEGORIES,rows:()=>D.tl.marks,change:(ids,page,cat,erase)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{if(erase){A.marks=A.marks.filter(m=>!Object.hasOwn(V.CATEGORIES,m.category)||!ids.includes(m.word_id));return true}A.marks=V.addTilawahMarks(A.marks,ids,page,cat).map(m=>m.previous_mark_id||!A.previous_record_id||!A.previous_marks.some(p=>p.mark_id===m.mark_id&&p.correction_state!=='corrected')?m:{...m,previous_mark_id:A.previous_record_id+':'+m.mark_id});return true}catch(e){toast(e.message);return false}}}:null,
       getCounters:()=>({mistakes:D.mistakes,prompts:D.prompts}),
       getV6:()=>{const d=recDerived();return d.pages>0?{safety:d.safety,label:evalLabel(d.ev),pages:d.pages}:null},
       onMark:dl=>{D.mistakes=Math.max(0,D.mistakes+dl.mist);D.prompts=Math.max(0,D.prompts+dl.prompt)}
@@ -1075,6 +1096,7 @@
   };
   NS.pickOk=function(){
     const r=pickCalc();if(!r.ok)return;
+    if(R.rec.v2&&R.rec.tl.marks.length){toast('احذف العلامات الحالية أو احتفظ بالمقرر الأصلي قبل تغييره');return}
     R.rec.range=r.res;R.rec.mushaf=null;R.pick.open=false;NX.closeDialog('nrPickDlg');
     // an explicitly picked range is no longer the plan's prefill, but the plan link stays so progress is credited
     drawRec();

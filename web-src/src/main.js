@@ -51,7 +51,8 @@ window.HalaqatiEducation = Object.freeze({...educationRules,...educationApi,...e
 import { studentsForSessionScope } from './features/native/roster-membership.mjs';
 window.HalaqatiRosterMembership = Object.freeze({studentsForSessionScope});
 import * as tilawahV2 from './features/native/tilawah-v2.mjs';
-window.HalaqatiTilawahV2 = Object.freeze(tilawahV2);
+import * as tilawahEditor from './features/native/tilawah-editor.mjs';
+window.HalaqatiTilawahV2 = Object.freeze({...tilawahV2,...tilawahEditor});
 import * as mushafJump from './features/native/mushaf-jump.mjs';
 window.HalaqatiMushafJump = mushafJump;
 import * as dkEngine from './features/native/dk/dk-engine.mjs';
