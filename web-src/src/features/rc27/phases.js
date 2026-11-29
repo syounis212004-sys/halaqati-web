@@ -19,7 +19,7 @@
 
   let phaseOwner=null;
   function ensurePhaseOwner(){const user=state.user?.id||'';if(user===phaseOwner)return;phaseOwner=user;Object.assign(S,{plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Map,at:0,bulkAt:0,loading:null,err:null});loadSnap()}
-  window.addEventListener('halaqati:reportchange',e=>{ensurePhaseOwner();const p=e.detail;if(!p?.studentId)return;const date=state.sessions.find(x=>x.id===p.sessionId)?.session_date||T0(),old=S.recs.get(p.studentId)||[];const rows=(p.rows||[]).map(r=>({...r.data,id:r.dbId,session_id:p.sessionId,session_date:date,_offline:true}));S.recs.set(p.studentId,[...old.filter(r=>r.session_id!==p.sessionId),...rows]);S.bulkAt=0});
+  window.addEventListener('halaqati:reportchange',e=>{ensurePhaseOwner();const p=e.detail;if(!p?.studentId)return;const date=state.sessions.find(x=>x.id===p.sessionId)?.session_date||T0(),old=S.recs.get(p.studentId)||[];const rows=(p.rows||[]).map(r=>({...r.data,id:r.dbId,session_id:p.sessionId,session_date:date,_offline:true}));S.recs.set(p.studentId,[...old.filter(r=>r.session_id!==p.sessionId),...rows]);S.cardRecsLoaded.delete(p.studentId);S.bulkAt=0});
   window.addEventListener('halaqati:sessionchange',e=>{S.at=0;S.bulkAt=0;if(e.detail?.structural&&navigator.onLine&&!state.offline){S.recs.clear();S.cardRecsLoaded.clear()}});
   // ================= engine (SmartPlanPhaseEngine) =================
   function enginePhase(p){return {id:p.id,planId:p.plan_id,order:p.phase_order,type:p.phase_type,start:String(p.start_date).slice(0,10),end:String(p.end_date).slice(0,10),weekdays:new Set(p.schedule_weekdays||[]),goalMode:p.goal_mode,targetPages:p.target_pages!=null?Number(p.target_pages):null,targetUnits:p.target_units!=null?Number(p.target_units):null,distribution:p.distribution_mode,startMode:p.start_mode,allowSurplus:p.allow_surplus!==false,status:p.status,raw:p}}
@@ -345,8 +345,9 @@
   async function load(force){
     ensurePhaseOwner();
     if(!isOnline())return;
-    if(!force&&S.loading)return S.loading;
+    if(S.loading)return S.loading;
     if(!force&&Date.now()-S.at<60000&&S.phases.length)return;
+    const owner=state.user?.id;
     S.loading=(async()=>{
       try{
         const month=T0().slice(0,8)+'01',since=addDays(month,-40);
@@ -356,8 +357,9 @@
           window.HalaqatiData.result(()=>db.from('smart_plan_phase_states').select('*').order('updated_at',{ascending:false}).order('id'),()=>state.user?.id),
           window.HalaqatiData.result(()=>db.from('smart_plan_phase_templates').select('*').eq('active',true).order('updated_at',{ascending:false}).order('id'),()=>state.user?.id)]);
         if(pl.error||ph.error||ps.error||tp.error)throw (pl.error||ph.error||ps.error||tp.error);
+        if(owner!==state.user?.id||phaseOwner!==owner)return;
         S.plans=pl.data||[];S.phases=ph.data||[];S.states=ps.data||[];S.templates=tp.data||[];S.err=null;S.at=Date.now();saveSnap();
-      }catch(e){S.err=e.message||String(e)}finally{S.loading=null}
+      }catch(e){if(phaseOwner===owner)S.err=e.message||String(e)}finally{if(phaseOwner===owner)S.loading=null}
     })();
     return S.loading;
   }
@@ -368,7 +370,7 @@
     const since=addDays(T0().slice(0,8)+'01',-190);
     for(let i=0;i<need.length;i+=15){
       const chunk=need.slice(i,i+15);
-      const {data,error}=await window.HalaqatiData.result(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,created_at,phase_id,selection_data,session_id,sessions!inner(session_date,status,halaqa_id)').in('student_id',chunk).gte('sessions.session_date',since).neq('sessions.status','cancelled').order('id'),()=>state.user?.id);
+      const {data,error}=await window.HalaqatiData.result(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,created_at,phase_id,plan_id,selection_data,session_id,sessions!inner(session_date,status,halaqa_id)').in('student_id',chunk).gte('sessions.session_date',since).neq('sessions.status','cancelled').order('id'),()=>state.user?.id);
       if(error)throw error;
       if(!owner||owner!==state.user?.id||phaseOwner!==owner)throw Error('تغير الحساب أثناء تحميل التسميعات');
       chunk.forEach(id=>S.recs.set(id,[]));
@@ -382,7 +384,7 @@
     if(!navigator.onLine)return;
     const since=addDays(T0(),-(days||190)),key='bulk:'+since;
     if(S.bulkAt&&Date.now()-S.bulkAt<300000&&S.bulkKey===key)return;
-    const rows=await window.HalaqatiData.all(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,safety_percentage,created_at,phase_id,selection_data,session_id,sessions!inner(session_date)').gte('sessions.session_date',since).order('created_at',{ascending:false}).order('id'),()=>state.user?.id);
+    const rows=await window.HalaqatiData.all(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,safety_percentage,created_at,phase_id,selection_data,session_id,sessions!inner(session_date,status,halaqa_id)').gte('sessions.session_date',since).order('created_at',{ascending:false}).order('id'),()=>state.user?.id);
     const by=new Map(studentIds.map(id=>[id,[]]));
     rows.forEach(r=>{if(by.has(r.student_id))by.get(r.student_id).push({...r,session_date:r.sessions?.session_date})});
     by.forEach((v,k)=>{S.recs.set(k,v);S.cardRecsLoaded.delete(k)});S.bulkAt=Date.now();S.bulkKey=key;S.latestRecs=rows;

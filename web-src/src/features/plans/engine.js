@@ -206,7 +206,7 @@ function isPassing(record, planInput) {
 function activityMatches(planInput, record) {
   const plan = normalizePlan(planInput);
   const details = selectionData(record);
-  const taggedPlan = details.smart_plan_id || details.plan_id;
+  const taggedPlan = record.plan_id || details.smart_plan_id || details.plan_id;
   if (taggedPlan && taggedPlan !== plan.id && plan.id !== '__review_source__') return false;
   // The monthly plan ID is shared by Hifz and Sard phases. A tag does not override activity type.
   const activity = String(record?.activity_type || '').toLowerCase();
@@ -216,7 +216,7 @@ function activityMatches(planInput, record) {
 function relevantRecords(planInput, studentId, records = [], sessionMap = new Map()) {
   const plan = normalizePlan(planInput);
   return records
-    .filter((record) => (!studentId || record.student_id === studentId) && activityMatches(plan, record))
+    .filter((record) => {const session=record.sessions||sessionMap.get(record.session_id)||{};return (!studentId || record.student_id === studentId) && (!session.halaqa_id||!plan.halaqa_id||session.halaqa_id===plan.halaqa_id) && session.status!=='cancelled' && activityMatches(plan, record)})
     .map((record) => ({ ...record, _planDate: recordDate(record, sessionMap) }))
     .filter((record) => record._planDate
       && compareDate(record._planDate, plan.start_date) >= 0
@@ -392,32 +392,25 @@ function buildCompletionBase(planInput, studentId, records = [], sessions = [], 
 }
 
 
-// Native RC27.7 parity: a hifz plan's completed amount is the continuous stretch from the FIRST ayah recited in the plan
-// month to the LAST ayah reached along the route (15 lines per page); daily amounts are the new lines each day pushed the frontier.
+// Count only the union of actual accepted recitation ranges, never the gaps between two records.
 const SPAN_NAS = 'reverse_surahs_forward_ayahs';
-function spanPosition(surah, ayah, route) { return ((route === SPAN_NAS ? 200 - surah : surah) * 1000) + ayah; }
 function spanCompletion(plan, relevant) {
   const provider = globalThis.rc27RouteLineKeys;
-  if ((plan.plan_type !== 'hifz' && plan.plan_type !== 'sard') || typeof provider !== 'function') return null;
+  if (!['hifz','sard'].includes(plan.plan_type) || typeof provider !== 'function') return null;
   const route = plan.settings?.route_direction || SPAN_NAS;
-  const ayahLevel = relevant.filter((r) => isPassing(r, plan) && r.start_surah && r.start_ayah && r.end_surah && r.end_ayah);
-  if (!ayahLevel.length) return null;
-  const loc = (s, a) => ({ s: Number(s), a: Number(a) });
-  let base = null;
-  for (const r of ayahLevel) { const l = loc(r.start_surah, r.start_ayah); if (!base || spanPosition(l.s, l.a, route) < spanPosition(base.s, base.a, route)) base = l; }
-  const daily = new Map(); const covered = new Set(); let frontier = null;
-  for (const r of ayahLevel) {
-    const end = loc(r.end_surah, r.end_ayah);
-    if (frontier && spanPosition(end.s, end.a, route) <= spanPosition(frontier.s, frontier.a, route)) continue;
-    const keys = provider(frontier || base, end, route);
-    if (!keys) return null;
-    const before = covered.size;
-    keys.forEach((k) => covered.add(k));
-    const delta = covered.size - before;
-    if (delta > 0) daily.set(r._planDate, (daily.get(r._planDate) || 0) + delta / 15);
-    frontier = end;
+  const rows = relevant.filter(r => isPassing(r,plan));
+  if (!rows.length || rows.some(r=>!r.start_surah||!r.start_ayah||!r.end_surah||!r.end_ayah)) return null;
+  const covered=new Set(), daily=new Map();
+  const allowed=planLineKeys(plan), allowedSet=allowed.length?new Set(allowed):null;
+  for (const r of rows) {
+    const keys=provider({s:Number(r.start_surah),a:Number(r.start_ayah)},{s:Number(r.end_surah),a:Number(r.end_ayah)},route);
+    if (!keys || !keys.length) return null;
+    const before=covered.size;
+    for(const k of keys)if(!allowedSet||allowedSet.has(k))covered.add(k);
+    const delta=covered.size-before;
+    if(delta>0)daily.set(r._planDate,(daily.get(r._planDate)||0)+delta/15);
   }
-  return { amount: covered.size / 15, daily };
+  return {amount:covered.size/15,daily};
 }
 function buildCompletion(planInput, studentId, records = [], sessions = [], events = []) {
   const base = buildCompletionBase(planInput, studentId, records, sessions, events);
@@ -597,7 +590,8 @@ function calculateProgress({
   const quotaLines = Math.max(lineKeys.length, Math.ceil((Number(plan.target_pages) || 0) * 15));
   const originalDaily = plan.target_pages / totalDays;
   const exactPagePlan = !linePlan && plan.plan_type !== 'sard' && Number.isInteger(plan.range_start_page) && Number.isInteger(plan.range_end_page);
-  const completion = buildCompletion(plan, studentId, recitations, sessions, events);
+  const sessionDates=new Map(sessions.map(s=>[s.id,s]));
+  const completion = buildCompletion(plan, studentId, recitations.filter(r=>{const d=recordDate(r,sessionDates);return d&&compareDate(d,currentDate)<=0}), sessions, events);
 
   const elapsedDates = allScheduleDates.filter((date) => compareDate(date, currentDate) <= 0);
   const priorDates = allScheduleDates.filter((date) => compareDate(date, currentDate) < 0);

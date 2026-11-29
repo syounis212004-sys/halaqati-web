@@ -16,12 +16,12 @@ export function studentPhaseSummary({plan,studentId,phases=[],states=[],records=
   if(Array.isArray(records)){
    const unique=new Map(records.filter(r=>r.id&&r.student_id===studentId).map(r=>[r.id,r]));
    const accepted=[...unique.values()].filter(r=>{
-    const se=Array.isArray(r.sessions)?r.sessions[0]:r.sessions,d=date(r.session_date||se?.session_date),sd=r.selection_data||{},phaseTag=r.phase_id||sd.smart_plan_phase_id,planTag=sd.smart_plan_id||sd.plan_id;
+    const se=Array.isArray(r.sessions)?r.sessions[0]:r.sessions,d=date(r.session_date||se?.session_date),sd=r.selection_data||{},phaseTag=r.phase_id||sd.smart_plan_phase_id,planTag=r.plan_id||sd.smart_plan_id||sd.plan_id;
     return !!d&&start<=d&&d<=end&&d<=today&&se?.status!=='cancelled'&&(!se?.halaqa_id||se.halaqa_id===plan.halaqa_id)&&(!planTag||planTag===plan.id)&&(!phaseTag||phaseTag===p.id)&&types[p.phase_type].includes(r.activity_type)&&['good','very_good','excellent'].includes(r.evaluation)&&number(r.pages_count)!==null;
    });
    actual=round(accepted.reduce((n,r)=>n+Number(r.pages_count),0));doneToday=round(accepted.filter(r=>date(r.session_date||(Array.isArray(r.sessions)?r.sessions[0]:r.sessions)?.session_date)===today).reduce((n,r)=>n+Number(r.pages_count),0));
   }
-  const done=actual??frozen,pct=done!==null&&target!==null?round(done/target*100):null;
+  const done=closed&&frozen!==null&&frozen>0?frozen:actual??(frozen===0?null:frozen),pct=done!==null&&target!==null?round(done/target*100):null;
   let daily=null;
   if(active&&done!==null&&target!==null){
    const weekdays=new Set(p.schedule_weekdays||[]),now=new Date(today+'T00:00:00Z');
@@ -30,7 +30,7 @@ export function studentPhaseSummary({plan,studentId,phases=[],states=[],records=
     daily=round(Math.max(0,target-done)/Math.max(1,days));
    }else daily=0;
   }
-  return {id:p.id,type:p.phase_type,label:labels[p.phase_type],start,end,active,closed,target,done,doneToday,pct,daily,frozen,discrepancy:frozen!==null&&actual!==null&&Math.abs(frozen-actual)>.05};
+  return {id:p.id,type:p.phase_type,label:labels[p.phase_type],start,end,active,closed,target,done,doneToday,pct,daily,frozen,actual,surplus:done!=null&&target!=null?round(Math.max(0,done-target)):null,discrepancy:frozen!==null&&actual!==null&&Math.abs(frozen-actual)>.05};
  }).sort((a,b)=>a.start.localeCompare(b.start));
  return {rows,current:rows.find(r=>r.active)||rows.filter(r=>r.start<=today).at(-1)||rows[0]||null};
 }
