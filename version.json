@@ -1,12 +1,12 @@
 {
-  "versionName": "2.91.20",
-  "versionCode": 29121,
+  "versionName": "2.91.21",
+  "versionCode": 29122,
   "apkUrl": "https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk",
-  "sha256": "24ab9adbeda7bfba80af56c8bcc11a80c1ce12e3e92910aba3c6e6cdda053c49",
+  "sha256": "3131c6ad9b56eba750eed72cd31ae336428595e553fb665a1c2bbde6cf3e0d14",
   "native": true,
   "mandatory": false,
   "notes": [
-    "جولة تعريفية عربية تفاعلية قبل تسجيل الدخول، مع شرح مخصص لكل دور.",
-    "تجربة المصحف والتلاوة والتجويد محليًا دون تسجيل بيانات حقيقية."
+    "جولة تعريفية جديدة بمنظومة الحلقات والبرامج والتقارير والأنشطة والأدوار.",
+    "مصحف تفاعلي محلي، رسوم الهوية الأصلية وتقييم تربوي تجريبي دون بيانات حقيقية."
   ]
 }
