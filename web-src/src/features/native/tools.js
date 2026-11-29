@@ -297,14 +297,20 @@
       const reg=navigator.serviceWorker?await navigator.serviceWorker.getRegistration():null;
       if(reg)await reg.update();
       NT.webUpd.reg=reg;
-      NT.webUpd.state=(reg&&(reg.waiting||reg.installing))?'available':'latest';
+      const response=await fetch(new URL('./web-version.json',document.baseURI).href+'?t='+Date.now(),{cache:'no-store'});
+      if(!response.ok)throw Error('تعذر التحقق من إصدار الموقع المنشور');
+      const manifest=await response.json();if(typeof manifest.version!=='string'||!/^\d+\.\d+\.\d+-web\.\d+$/.test(manifest.version))throw Error('إصدار الموقع غير صالح');
+      NT.webUpd.remote=manifest.version;
+      NT.webUpd.state=manifest.version!==window.HALAQATI_WEB_VERSION||reg?.waiting||reg?.installing?'available':'latest';
     }catch(e){NT.webUpd.state='error';NT.webUpd.msg=e?.message||String(e)}
     refreshUpdateCard();
   };
   NT.applyWebUpdate=function(){
     if(window.halaqatiHasPendingWork?.())return toast('احفظ التعديلات وأكمل المزامنة قبل التحديث');
-    const w=NT.webUpd.reg?.waiting;if(w)w.postMessage({type:'SKIP_WAITING'});
-    setTimeout(()=>location.reload(),400);
+    if(document.querySelector('dialog[open]'))return toast('أغلق نافذة التعديل قبل تحديث الموقع');
+    const reg=NT.webUpd.reg;if(reg?.waiting){navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});reg.waiting.postMessage({type:'SKIP_WAITING'});return;}
+    if(reg?.installing)return toast('يتم تجهيز التحديث؛ أعد الفحص بعد اكتماله');
+    if(reg)reg.update().catch(()=>toast('تعذر تحميل الإصدار الجديد'));else location.reload();
   };
   function updateBody(){
     const native=isNative();
@@ -328,7 +334,7 @@
       sub=`الإصدار الحالي ${h(ver)} · نسخة الويب`;
       if(w.state==='checking'){title='جاري فحص التحديثات…';busy=true}
       else if(w.state==='latest'){title='أنت على أحدث إصدار';icon='Verified'}
-      else if(w.state==='available'){title='يتوفر تحديث جديد';icon='SystemUpdateAlt';extra=NX.notice('احفظ عملك وأكمل المزامنة قبل تطبيق التحديث.','info');buttons=NX.btn('تحديث الآن',{icon:'Download',full:true,onclick:'NT.applyWebUpdate()'})}
+      else if(w.state==='available'){title='يتوفر تحديث جديد'+(w.remote?' '+h(w.remote):'');icon='SystemUpdateAlt';extra=NX.notice('احفظ عملك وأكمل المزامنة قبل تطبيق التحديث.','info');buttons=NX.btn('تحديث الآن',{icon:'Download',full:true,onclick:'NT.applyWebUpdate()'})}
       else if(w.state==='error'){title='تعذر فحص التحديث';extra=NX.notice(h(w.msg||''),'warning')}
       buttons+=NX.btn(w.state==='idle'?'فحص الآن':'إعادة الفحص',{kind:'outlined',full:true,onclick:'NT.checkWebUpdate()',disabled:w.state==='checking'});
     }

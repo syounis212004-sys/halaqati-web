@@ -67,21 +67,21 @@
     if(!sn?.plan||!window.HalaqatiStudentPhaseSummary)return null;
     const data=window.RC27Phases?.studentCardData(sn.plan.id,st.id);
     const monthly=!!(sn.plan.settings?.rc19_monthly_generated||sn.plan.settings?.rc182_monthly_generated||sn.plan.settings?.rc191_phase_isolation);
-    if(!data?.phases?.length)return monthly?{rows:[],current:null,waiting:true}:null;
+    if(!data?.phases?.length)return monthly||!data?.ready?{rows:[],current:null,waiting:true}:null;
     return window.HalaqatiStudentPhaseSummary({plan:sn.plan,studentId:st.id,phases:data.phases,states:data.states,records:data.records,today:T()});
   }
-  const phasePct=r=>r.pct==null?(r.done==null?'غير متاح':N(r.done)+' ص'):N(r.pct)+'%';
+  const phasePct=r=>r.pct==null?(r.done==null?'غير متاح':N(r.done)+' ص'):N(Math.min(100,r.pct))+'%'+(r.surplus>0?' (+ '+N(r.surplus)+' ص)':'');
   const phaseText=r=>r.label+' '+phasePct(r);
-  function phaseLines(summary){return summary.rows.length?summary.rows.map(r=>`<div class="ns-phase"><div class="nx-grow"><b>${h(r.label)} · ${r.active?'المرحلة الحالية':r.closed?'منتهية':'مرحلة الخطة'}</b><small>${r.done==null?'التسميعات غير متاحة بعد':`المسجل ${N(r.done)}${r.target==null?'':' / '+N(r.target)} ص · ${phasePct(r)}`}</small>${r.discrepancy?`<small class="nx-muted">النتيجة المجمدة: ${N(r.frozen)} ص (تختلف عن المسجل؛ تحتاج مراجعة)</small>`:''}</div></div>`).join(''):'<p class="nx-muted">بيانات مراحل الخطة لم تُحمَّل بعد.</p>';}
+  function phaseLines(summary){return summary.rows.length?summary.rows.map(r=>`<div class="ns-phase"><div class="nx-grow"><b>${h(r.label)} · ${r.active?'المرحلة الحالية':r.closed?'منتهية':'مرحلة الخطة'}</b><small>${r.done==null?'التسميعات غير متاحة بعد':`المسجل ${N(r.done)}${r.target==null?'':' / '+N(r.target)} ص · ${phasePct(r)}`}</small>${r.discrepancy?`<small class="nx-muted">النتيجة المعتمدة سابقًا: ${N(r.frozen)} ص · التسميعات المسجلة: ${N(r.actual)} ص (فرق يحتاج مراجعة)</small>`:''}</div></div>`).join(''):'<p class="nx-muted">بيانات مراحل الخطة لم تُحمَّل بعد.</p>';}
   function phaseCardRow(st,sn){const s=phaseCard(st,sn);if(s){const cur=s.current;return `<div class="ns-plan-row"><span class="g">${s.rows.length?s.rows.map(r=>h(phaseText(r))).join(' · '):'مراحل الخطة غير متاحة'}</span><span>${cur?.active&&cur.daily!=null?'المقترح اليوم '+N(cur.daily)+' ص':cur?.active?'ورد اليوم غير متاح':''}</span></div>`}return sn?`<div class="ns-plan-row"><span class="g">${sn.goal?'هدف الشهر':'الخطة'} ${N(sn.pct)}%</span><span>ورد اليوم ${N(sn.daily)} ص</span></div>`:'';}
   let phaseCardLoading=false,phaseCardKey='',phaseCardAt=0;
   async function refreshCardPlans(){
     const P=window.RC27Phases,owner=state.user?.id;if(!P||!owner||!online()||state.page!=='students'||phaseCardLoading)return;
-    const ids=S.profileId?[S.profileId]:filtered(ctx()).slice(0,S.limit).map(s=>s.id);if(!ids.length)return;
+    const ids=[...new Set([...(S.profileId?[S.profileId]:filtered(ctx()).slice(0,S.limit).map(s=>s.id)),...(S.det?.id?[S.det.id]:[])])];if(!ids.length)return;
     const key=owner+'|'+T()+'|'+ids.join(',');if(key===phaseCardKey&&Date.now()-phaseCardAt<60000)return;
     phaseCardLoading=true;phaseCardKey=key;phaseCardAt=Date.now();
     try{await P.load(false);if(state.user?.id!==owner)return;const withPhases=ids.filter(id=>{const st=findStudent(id);if(!st)return false;return effectiveSmartPlans(st).some(p=>P.studentCardData(p.id,id).phases.length)});if(withPhases.length)await P.loadRecs(withPhases,true);}
-    catch(e){console.warn('student phase card load',e)}finally{phaseCardLoading=false;if(state.user?.id===owner&&state.page==='students'){S.snap.clear();if(S.profileId)paintProfile();else{refreshList(true);if(S.det&&isDk())paintDetail()}}}
+    catch(e){console.warn('student phase card load',e)}finally{phaseCardLoading=false;if(state.user?.id===owner&&state.page==='students'){S.snap.clear();if(S.profileId)paintProfile();else{refreshList(true);if(S.det)paintDetail()}}}
   }
   const memo=fn=>{let on=false;try{if(typeof beginSmartPlanRenderMemo==='function'){beginSmartPlanRenderMemo();on=true}}catch(e){}try{return fn()}finally{try{if(on&&typeof endSmartPlanRenderMemo==='function')endSmartPlanRenderMemo()}catch(e){}}};
 
@@ -363,14 +363,14 @@
     try{
       const [raw,rec,att]=await Promise.all([
         db.from('students').select('*').eq('id',id).limit(1),
-        db.from('recitation_entries').select('id,activity_type,start_page,end_page,start_surah,start_ayah,end_surah,end_ayah,pages_count,evaluation,points,mistakes,prompts,created_at,sessions!inner(session_date,session_type,title)').eq('student_id',id).gte('sessions.session_date',from).lte('sessions.session_date',to).order('created_at',{ascending:false}).limit(1000),
+        db.from('recitation_entries').select('id,activity_type,start_page,end_page,start_surah,start_ayah,end_surah,end_ayah,pages_count,evaluation,points,mistakes,prompts,created_at,sessions!inner(session_date,session_type,title,status,halaqa_id)').eq('student_id',id).neq('sessions.status','cancelled').gte('sessions.session_date',from).lte('sessions.session_date',to).order('created_at',{ascending:false}).limit(1000),
         db.from('attendance_records').select('status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date)').eq('student_id',id).gte('sessions.session_date',from).lte('sessions.session_date',to).order('recorded_at',{ascending:false}).limit(1000)]);
       if(!S.det||S.det.id!==id)return;
       const r=(raw.data||[])[0];if(r){S.det.raw=r;S.det.track=r.track_code==='sard'?'general_hifz':(r.track_code||S.det.track);S.det.status=r.status||S.det.status}
       S.det.recs=rec.data||[];S.det.att=att.data||[];
       if(raw.error&&rec.error)S.det.err=(raw.error.message||'تعذر تحميل تفاصيل الطالب');
     }catch(e){if(S.det&&S.det.id===id)S.det.err=e.message||'تعذر تحميل تفاصيل الطالب'}
-    if(S.det&&S.det.id===id){S.det.loading=false;paintDetail()}
+    if(S.det&&S.det.id===id){S.det.loading=false;paintDetail();void refreshCardPlans()}
   }
   function paintDetail(){
     if(!S.det)return;const st=findStudent(S.det.id);if(!st)return;
@@ -388,7 +388,7 @@
     const m=monthRow(st.id),recs=D.recs||[],att=D.att||[],hasData=!!m||recs.length>0||att.length>0;
     const sumBy=(f)=>recs.filter(f).reduce((a,r)=>a+Number(r.pages_count||0),0);
     // RC37: hifz and sard of the month = one stretch from the first ayah to the last ayah reached (repeats once), like the native card
-    const spanOf=t=>{const rows=recs.filter(r=>r.activity_type===t);return rows.length&&window.HalaqatiSpan?window.HalaqatiSpan.pages(rows):null};
+    const spanOf=t=>{const rows=recs.filter(r=>r.activity_type===t&&['good','very_good','excellent'].includes(r.evaluation)&&r.sessions?.status!=='cancelled');return recs.length?rows.reduce((n,r)=>n+Math.max(0,Number(r.pages_count)||0),0):null};
     const hifz=spanOf('new_hifz')??(m?Number(m.hifz_pages||0):sumBy(r=>r.activity_type==='new_hifz')),review=m?Number(m.review_pages||0):sumBy(r=>['review_near','review_far'].includes(r.activity_type)),sard=spanOf('sard')??(m?Number(m.sard_pages||0):sumBy(r=>r.activity_type==='sard'));
     const cnt=s=>att.filter(a=>a.status===s).length;
     const present=att.length?cnt('present')+cnt('late'):(m?Number(m.present_days||0):0),absent=att.length?cnt('absent'):(m?Number(m.absent_days||0):0),late=att.length?cnt('late'):(m?Number(m.late_days||0):0);
@@ -403,7 +403,7 @@
     if(phase){out+=NX.card(`<div class="nx-t-title-m">مراحل الخطة · التسميع المسجّل</div>${phaseLines(phase)}`,{cls:'ns-ecard ns-stack'});}
     else if(sn&&sn.progress){
       const pr=sn.progress,plan=sn.plan;
-      out+=NX.card(`<div class="nx-row nx-between"><div class="nx-grow"><div class="nx-t-title-m">الخطة الذكية</div><small class="nx-muted">${h(plan.title||(typeof smartPlanTypeAr!=='undefined'&&smartPlanTypeAr[plan.plan_type])||plan.plan_type||'')}</small></div>${healthPill(pr)}</div>${NX.progress(sn.pct)}<p class="ns-plan-line">الإنجاز ${N(pr.percentage)}% · المتبقي ${N(pr.remaining)} صفحة · اليوم ${N(pr.assignment&&pr.assignment.pages)} صفحة</p>`,{cls:'ns-ecard'});
+      out+=NX.card(`<div class="nx-row nx-between"><div class="nx-grow"><div class="nx-t-title-m">الخطة الذكية</div><small class="nx-muted">${h(plan.title||(typeof smartPlanTypeAr!=='undefined'&&smartPlanTypeAr[plan.plan_type])||plan.plan_type||'')}</small></div>${healthPill(pr)}</div>${NX.progress(sn.pct)}<p class="ns-plan-line">الإنجاز ${N(Math.min(100,Number(pr.percentage)||0))}%${Number(pr.completed)>Number(pr.plan?.target_pages)?' · زائد '+N(Number(pr.completed)-Number(pr.plan.target_pages))+' ص':''} · المتبقي ${N(pr.remaining)} صفحة · اليوم ${N(pr.assignment&&pr.assignment.pages)} صفحة</p>`,{cls:'ns-ecard'});
     }
     out+=NX.card(`<div class="nx-t-title-m">البيانات الأساسية</div>${line('المرحلة',raw.school_grade)}${line('جوال ولي الأمر',raw.guardian_phone)}${line('بريد ولي الأمر',raw.guardian_email)}${line('تاريخ الميلاد',raw.date_of_birth)}`,{cls:'ns-ecard'});
     const archived=D.status==='withdrawn';

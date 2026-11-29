@@ -30,6 +30,8 @@ jobs:
           node --check src/features/native/roster.js
           node --check src/features/native/mushaf.js
           node --check src/features/native/students.js
+          node --check src/features/native/tools.js
+          node --check src/core/pwa.js
           node --check src/features/rc27/phases.js
           node --check src/features/master-data/runtime.js
           node --check src/features/reports/runtime.js
@@ -58,3 +60,5 @@ jobs:
         run: npm run build
       - working-directory: web-src
         run: npm run check:landing
+      - working-directory: web-src
+        run: node -e "if(require('./dist/web-version.json').version!==require('./package.json').version)process.exit(1)"

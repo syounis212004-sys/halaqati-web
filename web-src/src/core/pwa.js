@@ -42,7 +42,7 @@ export function registerHalaqatiPwa() {
     immediate: true,
     onRegisteredSW(_url, reg) {
       registration = reg || null;
-      if (registration) setInterval(check, 10 * 60 * 1000);
+      if (registration) {check();setInterval(check, 2 * 60 * 1000);}
     },
     onNeedRefresh() {
       if (tryApply()) return;

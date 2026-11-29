@@ -8,6 +8,7 @@ function landingPlugin() {
   const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
   return {
     name: 'halaqati-landing',
+    generateBundle(){const version=JSON.parse(read('./package.json')).version;this.emitFile({type:'asset',fileName:'web-version.json',source:JSON.stringify({version})});},
     async transformIndexHtml(html, ctx) {
       const { landingHtml, faqJsonLd, appJsonLd } = await import('./src/landing/markup.js');
       const { SITE_URL } = await import('./src/landing/content.js');
@@ -67,7 +68,7 @@ export default defineConfig({
         skipWaiting: false,
         navigateFallback: 'index.html',
         globPatterns: ['**/*.{html,js,css,png,svg,webmanifest,woff,woff2,ttf,json}'],
-        globIgnores: ['vendor/**', 'dk/**'], // the DigitalKhatt page pack (~5MB) is never precached: it is cached on first use below
+        globIgnores: ['vendor/**', 'dk/**', 'web-version.json'], // the DigitalKhatt page pack (~5MB) is never precached: it is cached on first use below
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.origin === self.location.origin && url.pathname.includes('/dk/') && url.pathname.endsWith('.bin'),
