@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           ZIP=Halaqati-v2.91.20-publish-update.zip
-          EXPECTED_SOURCE=5841c88ef02fc8d49c552a296c41bede6bfaa670
+          EXPECTED_SOURCE=30c66cc2279143bba5b6b7a85a9fe223369dbfa9
           export ZIP EXPECTED_SOURCE
           META="$RUNNER_TEMP/halaqati-29120-release.json"
           export META
