@@ -55,6 +55,8 @@ import * as tilawahEditor from './features/native/tilawah-editor.mjs';
 window.HalaqatiTilawahV2 = Object.freeze({...tilawahV2,...tilawahEditor});
 import * as scopeEnrollment from './features/native/scope-enrollment.mjs';
 window.HalaqatiScopeEnrollment=Object.freeze(scopeEnrollment);
+import {studentPhaseSummary} from './features/native/student-plan-summary.mjs';
+window.HalaqatiStudentPhaseSummary=studentPhaseSummary;
 import * as mushafJump from './features/native/mushaf-jump.mjs';
 window.HalaqatiMushafJump = mushafJump;
 import * as dkEngine from './features/native/dk/dk-engine.mjs';
