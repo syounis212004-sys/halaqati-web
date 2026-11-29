@@ -48,6 +48,8 @@ import * as educationRules from './features/native/education-score.mjs';
 import * as educationApi from './features/native/education-api.mjs';
 import * as educationHistory from './features/native/education-history.mjs';
 window.HalaqatiEducation = Object.freeze({...educationRules,...educationApi,...educationHistory});
+import { studentsForSessionScope } from './features/native/roster-membership.mjs';
+window.HalaqatiRosterMembership = Object.freeze({studentsForSessionScope});
 import * as mushafJump from './features/native/mushaf-jump.mjs';
 window.HalaqatiMushafJump = mushafJump;
 import * as dkEngine from './features/native/dk/dk-engine.mjs';
