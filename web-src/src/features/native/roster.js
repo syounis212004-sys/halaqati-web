@@ -368,6 +368,7 @@
     }
     const bottom=`<div class="nr-actions2">
         ${lesson?NX.btn(note&&hasActivity(note)?'تعديل المشاركة':'تسجيل المشاركة',{kind:'outlined',icon:'EmojiEvents',disabled:closed,onclick:`NSR.openActivity('${h(sid)}')`}):NX.btn('لم يُسمّع',{kind:'outlined',icon:'VoiceOverOff',disabled:closed||['absent','excused'].includes(status)||stt==='RECITED',onclick:`NSR.notRecited('${h(sid)}')`})}
+        ${lesson?NX.btn('التقييم التربوي 1–5',{kind:'outlined',icon:'EmojiEvents',disabled:closed||!canManage()||!window.HalaqatiEducation?.educationEligible(status),onclick:`NSR.openEducation('${h(sid)}')`}):''}
         ${NX.btn('ملاحظة',{kind:'tonal',icon:'EditNote',disabled:closed,onclick:`NSR.openNote('${h(sid)}')`})}
       </div>`;
     return `<div class="nr-detail"><div class="nr-col-a">${menus}${plan}</div><div class="nr-col-b">${recRows}${quickActs}${bottom}</div></div>`;
@@ -635,6 +636,38 @@
       try{commitReport(se,buildPayload(se,sid,otherRows(se,sid,rid)))}catch(e){return setMessage(e.message||'تعذر حذف التسميع؛ تمت استعادته','warning')}
       refreshCard(sid);setMessage('تم حذف التسميع وإعادة حساب الخطة','success');
     },{danger:true});
+  };
+
+  // Education ratings are independent of quiz, Quran points and legacy daily notes.
+  const educationContextOk=ctx=>R.education===ctx&&uid()===ctx.account&&curSession()?.id===ctx.session;
+  const educationOnline=()=>!!uid()&&!state.demo&&state.networkVerified&&navigator.onLine;
+  NS.openEducation=async function(sid){
+    const se=curSession(),E=window.HalaqatiEducation;
+    if(!E||!se||!isLesson(se)||!studentOf(sid)||!canManage())return;
+    if(!educationOnline()||isLocalSessionId(se.id))return toast('يلزم اتصال ومزامنة الجلسة قبل حفظ التقييم التربوي.');
+    if(!E.educationEligible(attOf(sid)?.status))return toast('سجل حضور الطالب أولًا');
+    const ctx={account:uid(),session:se.id,sid,scores:{},busy:false};R.education=ctx;
+    try{ctx.scores=await E.loadEducationRatings(db,se.id,sid);if(educationContextOk(ctx))NS.drawEducation()}
+    catch(e){if(educationContextOk(ctx))toast(e.message||'تعذر تحميل التقييم التربوي')}
+  };
+  NS.drawEducation=function(){
+    const ctx=R.education,E=window.HalaqatiEducation;if(!ctx||!educationContextOk(ctx))return;
+    const metrics=[['general','التقييم العام'],...E.EDUCATION_DETAILS];
+    const body=NX.notice('التقييم من 1 إلى 5، ولا تُسجّل درجة حتى تضغط حفظ. هذه المرحلة تتطلب اتصالًا بالخادم.','info')+metrics.map(([key,label])=>{
+      const current=ctx.scores[key],value=current??3;
+      return `<div class="nr-rec"><div class="nr-rec-t"><label for="nrEdu-${key}"><b>${h(label)}</b></label><span id="nrEduLabel-${key}" aria-live="polite">${h(current==null?'غير مقيّم':`${current}/5 · ${E.educationScoreLabel(current)}`)}</span><input id="nrEdu-${key}" type="range" min="1" max="5" step="1" value="${value}" aria-label="${h(label)}" oninput="NSR.previewEducation('${key}',this.value)" style="width:100%;accent-color:var(--primary,currentColor)"></div>${NX.btn('حفظ',{kind:'outlined',onclick:`NSR.saveEducation('${key}')`})}</div>`;
+    }).join('');
+    redraw('nrEduDlg',()=>NX.dialog('nrEduDlg',`تقييم ${h(studentOf(ctx.sid)?.full_name)}`,body,{cls:'nr-dlg-mid',footer:NX.btn('إغلاق',{kind:'text',onclick:"NX.closeDialog('nrEduDlg')"})}));
+  };
+  NS.previewEducation=(key,value)=>{const E=window.HalaqatiEducation,n=Number(value),el=$id('nrEduLabel-'+key);if(el&&E.validEducationScore(key,n))el.textContent=`${n}/5 · ${E.educationScoreLabel(n)}`};
+  NS.saveEducation=async function(key){
+    const ctx=R.education,E=window.HalaqatiEducation,se=curSession();
+    if(!ctx||ctx.busy||!educationContextOk(ctx)||!$id('nrEduDlg')?.open||!educationOnline()||!canManage()||!isLesson(se)||se.status==='closed'||!E.educationEligible(attOf(ctx.sid)?.status))return toast('تعذر الحفظ: تحقق من الجلسة والحضور والاتصال');
+    const score=Number($id('nrEdu-'+key)?.value);if(!E.validEducationScore(key,score))return;
+    ctx.busy=true;
+    try{const actual=await E.saveEducationRating(db,ctx.session,ctx.sid,key,score);if(!educationContextOk(ctx))return;ctx.scores[key]=actual;
+      const label=$id('nrEduLabel-'+key),slider=$id('nrEdu-'+key);if(label)label.textContent=`${actual}/5 · ${E.educationScoreLabel(actual)}`;if(slider)slider.value=String(actual);snack('تم حفظ التقييم');
+    }catch(e){if(educationContextOk(ctx))toast(e.message||'لم يتم حفظ التقييم؛ أعد المحاولة')}finally{ctx.busy=false}
   };
 
   // ---- activity (lesson) participation
