@@ -4,7 +4,7 @@ Approved: user requests all confirmed features, mandatory Ponytail/Superpowers a
 
 - [x] Query both saved Graphify graphs and confirm candidate gaps against source.
 - [x] Bring existing PR #23's 14 files forward only when their base blobs match exactly. Preserve all existing tests.
-- [ ] Validate imported compatibility changes on combined branch.
+- [x] Validate imported compatibility changes on combined branch (legacy and targeted CI success at 993546ad; full parity suite remains pending).
 - [ ] Confirm live DB RPC/columns with metadata-only queries; never replay applied migrations.
 - [ ] Atomic enrollment, explicit equal guardian links and membership-scope selection; test failed RPC, retry, offline queue, RLS and scope switching.
 - [ ] Session weekdays ISO 1..7, manual/auto, compact roster and finish/reopen via existing verified server contracts; never mark unobserved absent.
@@ -16,3 +16,9 @@ Approved: user requests all confirmed features, mandatory Ponytail/Superpowers a
 - [ ] Existing publication mechanism: npm ci/build in web-src, package dist as Halaqati-v*-web.zip, then existing Pages workflow on main. Do not modify Android APK/updater. No publishing incomplete parity work.
 
 Ruling: reuse previous PR #23 exactly rather than rewrite; unrelated main release files untouched. Existing historical seven baseline test failures must be reproduced and evaluated, not masked. Review motion skills and use only applicable APIs; do not introduce redundant animation systems.
+
+## Execution ledger — 2026-11-29
+
+- Approved workflows at 993546ad: compatibility run 46254674055 and Graphify run 46254674066 both concluded success. This is not a release/build certification.
+- Education rules ported from Android EducationScoreRules.kt at the pinned source ref. Local Node 22 regression: initial missing module failed; after implementation, 3/3 tests passed. Commits c9c6d5e and af09644; CI includes these tests in dd69c1c.
+- Education UI slider, server RPC, account-scoped offline persistence, bulk execution and guardian view remain outstanding; do not mark the education phase complete until integrated and verified.
