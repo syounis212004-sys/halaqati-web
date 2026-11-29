@@ -62,11 +62,22 @@
     }catch(_e){}
     if(box.isConnected)box.innerHTML=parts.join('');
   }
+  async function fillEducationHistory(id,box){
+    const account=state.user?.id,E=window.HalaqatiEducation;
+    const allowed=()=>!!account&&state.user?.id===account&&state.profile?.role==='guardian'&&box.isConnected&&typeof activeStudents==='function'&&activeStudents().some(s=>String(s.id)===String(id));
+    if(!E||!allowed())return;
+    if(!state.networkVerified||!navigator.onLine){box.textContent='اتصل بالإنترنت لعرض آخر التقييمات التربوية.';return}
+    try{
+      const rows=await E.loadStudentEducationHistory(db,id);if(!allowed())return;
+      const metrics=[['general','التقييم العام'],...E.EDUCATION_DETAILS];
+      box.innerHTML=`<div class="card"><h3>التقييمات التربوية الأخيرة</h3>${rows.length?rows.map(row=>`<div class="rc27-prog-row"><b>${h(row.title||'نشاط تربوي')} · ${h(row.date)}</b>${metrics.filter(([key])=>Object.hasOwn(row.scores,key)).map(([key,label])=>`<div class="muted">${h(label)}: ${row.scores[key]}/5 · ${h(E.educationScoreLabel(row.scores[key]))}</div>`).join('')}</div>`).join(''):'<p class="muted">لا توجد تقييمات تربوية متاحة.</p>'}</div>`;
+    }catch(e){if(allowed())box.textContent='تعذر تحميل التقييمات التربوية. أعد فتح ملف الطالب للمحاولة.'}
+  }
   if(typeof studentProfile==='function'){
     const baseProfile=studentProfile;
     studentProfile=function(id){
       const r=baseProfile.apply(this,arguments);
-      try{const c=document.getElementById('content');if(c&&c.querySelector('.profile-details')){c.insertAdjacentHTML('beforeend','<div id="rc27ProfileExtras"></div>');setTimeout(()=>fillProfileExtras(id),0)}}catch(_e){}
+      try{const c=document.getElementById('content');if(c&&c.querySelector('.profile-details')){c.insertAdjacentHTML('beforeend','<div id="rc27ProfileExtras"></div>');setTimeout(()=>fillProfileExtras(id),0);if(state.profile?.role==='guardian'){const box=document.createElement('section');box.className='guardian-education-history';box.setAttribute('aria-live','polite');box.textContent='جارٍ تحميل التقييمات التربوية…';c.appendChild(box);setTimeout(()=>fillEducationHistory(id,box),0)}}}catch(_e){}
       return r;
     };
   }
