@@ -176,6 +176,66 @@ jobs:
           PY
           echo "Verified signed optional 2.91.21 package imported."
 
+      # Owner-approved plan-progress repair: import only after all Android gates publish the pinned stable release.
+      - name: Import verified Halaqati v2.91.22 when published
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ZIP=Halaqati-v2.91.22-publish-update.zip
+          EXPECTED_SOURCE=0e997a6c016f9650fba289adfc383ff93f5b88c0
+          export ZIP EXPECTED_SOURCE
+          META="$RUNNER_TEMP/halaqati-29122-release.json"
+          export META
+          status=$(curl -sSL --retry 3 --max-time 60 -o "$META" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/syounis212004-sys/halaqati-app/releases/tags/v2.91.22')
+          if [ "$status" = 404 ]; then
+            echo "2.91.22 has not been published; keep the previous update."
+            exit 0
+          fi
+          test "$status" = 200
+          python3 - <<'PY'
+          import json, os
+          d=json.load(open(os.environ['META']))
+          assert d['tag_name']=='v2.91.22'
+          assert not d['draft'] and not d['prerelease'], 'Only the approved stable release may be imported'
+          assert d['target_commitish']==os.environ['EXPECTED_SOURCE'], 'Unexpected release provenance'
+          a={x['name']:x for x in d['assets']}
+          for name in (os.environ['ZIP'],'Halaqati-v2.91.22-release.apk','version.json'):
+              assert a[name]['digest'].startswith('sha256:'), 'Missing release asset digest: '+name
+          PY
+          if [ ! -f "$ZIP" ]; then
+            curl -fsSL --retry 4 --max-time 180 -o "$ZIP.part" \
+              "https://github.com/syounis212004-sys/halaqati-app/releases/download/v2.91.22/$ZIP"
+            export CANDIDATE="$ZIP.part"
+          else
+            export CANDIDATE="$ZIP"
+          fi
+          python3 - <<'PY'
+          import hashlib,json,os,zipfile
+          from pathlib import Path
+          h=lambda b: 'sha256:'+hashlib.sha256(b).hexdigest()
+          r=json.load(open(os.environ['META']))
+          assets={a['name']:a['digest'] for a in r['assets']}
+          path=Path(os.environ['CANDIDATE'])
+          assert h(path.read_bytes())==assets[os.environ['ZIP']], 'ZIP hash mismatch'
+          with zipfile.ZipFile(path) as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              apk=z.read('Halaqati-latest.apk')
+              raw=z.read('version.json')
+              d=json.loads(raw)
+              assert h(apk)==assets['Halaqati-v2.91.22-release.apk']
+              assert h(raw)==assets['version.json']
+              assert d['sha256']==hashlib.sha256(apk).hexdigest()
+              assert d['versionName']=='2.91.22' and int(d['versionCode'])==29123
+              assert d['mandatory'] is False and d['native'] is True
+              assert d['apkUrl']=='https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk'
+          PY
+          if [ "$CANDIDATE" != "$ZIP" ]; then mv "$CANDIDATE" "$ZIP"; fi
+          echo "Verified signed optional 2.91.22 package imported."
+
       - name: Select newest publish-update package
         id: latest_update
         shell: bash
