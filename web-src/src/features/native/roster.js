@@ -355,6 +355,7 @@
         const meta=r.activity_type==='tilawah'&&ta?`${plain(r.pages_count)} ص · ${evalLabel(r.evaluation)} · لحن جلي ${ta.lahn_jali||0} · لحن خفي ${ta.lahn_khafi||0} · نتيجة ${plain(ta.overall_score!=null?ta.overall_score:safety)}%`:
           `${plain(r.pages_count)} ص · ${evalLabel(r.evaluation)} · ${r.mistakes||0} خطأ · ${r.prompts||0} تلقين · سلامة ${plain(safety)}%`;
         return `<div class="nr-rec">${ic('MenuBook',19)}<div class="nr-rec-t"><b>${h(actLabel(r.activity_type))} · ${h(recRangeText(r))}</b><span>${h(meta)}</span></div>
+          ${v2Assessment(r)?`<button type="button" class="nx-iconbtn" title="تفاصيل التلاوة V2" aria-label="تفاصيل التلاوة V2" onclick="NSR.viewTilawahV2('${h(sid)}','${h(r.id)}')">${ic('Info',22)}</button>`:''}
           ${closed?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>
           <button type="button" class="nx-iconbtn nr-del" title="حذف التسميع" aria-label="حذف التسميع" onclick="NSR.delRec('${h(sid)}','${h(r.id)}')">${ic('DeleteOutline',22)}</button>`}
         </div>`;
@@ -756,6 +757,18 @@
     const pages=keys.length?new Set(keys).size/15:Number(r.pages_count)||0;
     return {mode:sd.mode||r.input_method||'ayahs',startSurah:r.start_surah||null,startAyah:r.start_ayah||null,endSurah:r.end_surah||null,endAyah:r.end_ayah||null,lineKeys:keys.slice(),pages,startPage:r.start_page||null,endPage:r.end_page||null,ayahs:Number(r.ayahs_count)||0,surahs:Number(r.surahs_count)||0,selectedSurahs:arr(r.selected_surahs),selectedJuz:arr(sd.selected_juz)};
   }
+  const TL_MARK_LABELS={word:'كلمة',letter:'حرف',harakah:'حركة',madd:'المدود',ghunnah:'الغنة',ikhfa_idgham:'الإخفاء والإدغام',qalqalah:'القلقلة',makharij:'المخارج والصفات',waqf:'الوقف والابتداء',tafkhim:'التفخيم والترقيق'};
+  NS.viewTilawahV2=function(sid,rid){
+    const se=curSession(),st=studentOf(sid),r=recsOf(sid).find(row=>sid_(row.id)===sid_(rid));
+    if(!se||!st||!v2Assessment(r)||!window.HalaqatiTilawahV2)return;
+    const a=r.selection_data.tilawah_assessment,s=window.HalaqatiTilawahV2.summarizeTilawahV2(a);
+    if(!s)return;
+    const value=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max?`${v}/${max}`:'غير مسجل';
+    const n=v=>Number.isSafeInteger(v)&&v>=0?String(v):'غير مسجل';
+    const rows=[['المخارج والصفات',value(a.makharij,5)],['أحكام التجويد',value(a.tajweed,5)],['الوقف والابتداء',value(a.waqf_ibtida,5)],['مراجعة الورد',a.ward_reviewed===true?'نعم':a.ward_reviewed===false?'لا':'غير مسجل'],['الالتزام بالتصحيح',value(a.correction_adherence,5)],['أخطاء الكلمات',n(a.jali_words)],['أخطاء الحروف',n(a.jali_letters)],['أخطاء الحركات',n(a.jali_harakat)]];
+    const body=NX.notice('عرض التقييم المحفوظ V2 دون إعادة حساب أو تعديل العلامات.','info')+`<div class="nr-eval"><b>النتيجة المحفوظة</b><b>${s.score==null?'—':h(s.score)+'%'}</b></div>${rows.map(([label,v])=>`<div class="nr-rec"><div class="nr-rec-t"><b>${h(label)}</b><span>${h(v)}</span></div></div>`).join('')}<h4>العلامات والتصحيحات (${s.marks.length})</h4>${s.marks.map(m=>`<div class="nr-rec"><div class="nr-rec-t"><b>${h(TL_MARK_LABELS[m.category]||m.category||'علامة')}</b><span>صفحة ${h(n(m.page))} · ${h(m.word_id||'')} · تكرار ${h(n(m.occurrences))} · ${m.correction_state==='corrected'?'تم التصحيح':m.correction_state==='open'?'بحاجة إلى تصحيح':'حالة غير معروفة'}</span>${m.note?`<span>${h(m.note)}</span>`:''}</div></div>`).join('')||'<p class="nr-hint">لا توجد علامات محفوظة.</p>'}`;
+    NX.dialog('nrTilawahV2Dlg',`تقييم التلاوة · ${h(st.full_name)}`,body,{cls:'nr-dlg-mid',footer:NX.btn('إغلاق',{kind:'text',onclick:"NX.closeDialog('nrTilawahV2Dlg')"})});
+  };
   /** opens RecitationDialog: sid, activity type, optional plan, optional existing recitation id */
   NS.recite=async function(sid,type,planId,existingId){
     const se=curSession()||sessionOf(state.sessionView);if(!se)return;
@@ -773,7 +786,7 @@
     if(!program)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
     const t=canonType(existing?.activity_type||type||defaultType(se,st));
-    if(v2Assessment(existing))return toast('هذا التقييم يتضمن علامات وتصحيحات V2. اعرض ملخصه هنا، واستخدم Android لتعديله دون فقد العلامات.');
+    if(v2Assessment(existing))return NS.viewTilawahV2(sid,existing.id);
     if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
     if(program&&!['tilawah','test'].includes(t))return toast('جلسات البرامج تقبل التلاوة والاختبار فقط');
     const snap=existing||program?null:snapshotFor(sid,t,se.session_date,planId);
