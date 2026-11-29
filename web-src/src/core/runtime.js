@@ -343,7 +343,7 @@ window.computeRecitationV6=computeRecitationV6;
 // Compatibility alias for older modules; it now returns V7 results.
 function computeRecitationV5(input,mistakes,prompts){return computeRecitationV6(input,mistakes,prompts)}
 window.computeRecitationV5=computeRecitationV5;
-function decorateRecForOffline(d){return {...d,...computeRecitationV6(d)}}
+function decorateRecForOffline(d){const scored={...d,...computeRecitationV6(d)};return typeof window.rc27AfterDecorate==='function'?window.rc27AfterDecorate(scored):scored}
 function saveReportOffline(payload){
   let sid=payload.studentId,seId=payload.sessionId;prepareSessionForOfflineWork(seId);
   payload=cloneJson(payload);payload.rows=(payload.rows||[]).map(rr=>({...rr,dbId:isUuid(rr.dbId)?rr.dbId:offlineUuid()}));
@@ -354,7 +354,7 @@ function saveReportOffline(payload){
 async function syncReportPayload(p,map){
   let seId=await ensureSyncSessionExists(p.sessionId,map),attendance={...p.attendance,session_id:seId},note={...p.note,session_id:seId};
   let a=await db.from('attendance_records').upsert(attendance,{onConflict:'session_id,student_id'});if(a.error)throw a.error;let n=await db.from('student_daily_notes').upsert(note,{onConflict:'session_id,student_id'});if(n.error)throw n.error;
-  let kept=(await Promise.all((p.rows||[]).map(async rr=>{let d={...rr.data,session_id:seId};d.input_method=normalizeRecitationInputMethod(d.input_method,d);let rid=isUuid(rr.dbId)?rr.dbId:null;if(rid){d.id=rid;let r=await db.from('recitation_entries').upsert(d,{onConflict:'id'}).select('id').single();if(r.error)throw r.error;return r.data?.id||rid}let r=await db.from('recitation_entries').insert(d).select('id').single();if(r.error)throw r.error;return r.data?.id||null}))).filter(Boolean);
+  let kept=(await Promise.all((p.rows||[]).map(async rr=>{let d={...rr.data,session_id:seId};d.input_method=normalizeRecitationInputMethod(d.input_method,d);let rid=isUuid(rr.dbId)?rr.dbId:null;if(rr.preserveExistingV2&&rid&&Number(d.selection_data?.tilawah_assessment?.version)===2)return rid;if(rid){d.id=rid;let r=await db.from('recitation_entries').upsert(d,{onConflict:'id'}).select('id').single();if(r.error)throw r.error;return r.data?.id||rid}let r=await db.from('recitation_entries').insert(d).select('id').single();if(r.error)throw r.error;return r.data?.id||null}))).filter(Boolean);
   let removed=(p.existingRecIds||[]).filter(id=>isUuid(id)&&!kept.includes(id));if(removed.length){let r=await db.from('recitation_entries').delete().in('id',removed);if(r.error)throw r.error}
   if(typeof emitDailyReportNotification==='function')queueDeferredSyncNotification(()=>emitDailyReportNotification({...p,sessionId:seId}))
 }

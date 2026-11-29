@@ -37,6 +37,12 @@
   const actLabel=t=>({tathbit:'تثبيت',new_hifz:'حفظ',review_near:'مراجعة قريبة',review_far:'تثبيت',sard:'سرد',tilawah:'تلاوة',test:'اختبار'})[t]||t||'';
   const evalLabel=v=>({excellent:'ممتاز',very_good:'جيد جدًا',good:'جيد',repeat:'يحتاج إعادة'})[v]||'غير مقيّم';
   const canonType=t=>t==='tathbit'?'review_far':t;
+  const matchesSession=(sessionType,activity)=>({
+    sard:['sard'],tasmee:['new_hifz','review_near','review_far','tathbit'],
+    review:['review_near','review_far','tathbit'],test:['test'],tilawah:['tilawah'],tajweed:['tilawah']
+  }[sessionType]||[]).includes(activity);
+  const allowedDutyKeys=type=>({sard:['sard'],tasmee:['hifz','review','tathbit'],review:['review','tathbit']}[type]||[]);
+  const v2Assessment=r=>Number(r?.selection_data?.tilawah_assessment?.version)===2;
 
   // ---------------------------------------------------------------- module state
   const R=NS.R={sid:null,expanded:null,filter:'all',track:'all',sort:'priority',rank:null,rankKey:'',rosterFor:null,loading:false,refreshing:false,message:null,msgKind:'warning',msgTimer:0,planCache:new Map(),planWait:new Set(),rec:null,pick:null,att:null,note:null,act:null,epoch:0};
@@ -153,7 +159,7 @@
     return `${kind}: ${range}`;
   }
   const actKeyForType=(t,st)=>{
-    if(t==='tilawah')return null;
+    if(['tilawah','test'].includes(t))return null;
     if(t==='sard')return 'sard';
     if(t==='tathbit'||(t==='review_far'&&isTathbit(st)))return 'tathbit';
     if(['review_near','review_far','review'].includes(t))return 'review';
@@ -163,8 +169,8 @@
   function snapshotFor(sid,type,date,planId){
     const st=studentOf(sid),key=actKeyForType(type,st);if(!key)return null;
     const list=planSnapshots(sid,date);
-    if(planId){const p=list.find(x=>sid_(x.plan.id)===sid_(planId));if(p)return {plan:p.plan,act:p.acts.find(a=>a.key===key)||null,key}}
-    const pick=list.find(x=>x.acts.some(a=>a.key===key&&a.scheduledToday))||list.find(x=>x.acts.some(a=>a.key===key))||list[0];
+    if(planId){const p=list.find(x=>sid_(x.plan.id)===sid_(planId));if(p&&p.acts.some(a=>a.key===key))return {plan:p.plan,act:p.acts.find(a=>a.key===key),key}}
+    const pick=list.find(x=>x.acts.some(a=>a.key===key&&a.scheduledToday))||list.find(x=>x.acts.some(a=>a.key===key));
     return pick?{plan:pick.plan,act:pick.acts.find(a=>a.key===key)||null,key}:null;
   }
   function rangeFromAssignment(a){
@@ -302,7 +308,7 @@
     const sid=st.id,lesson=isLesson(se),stt=studentState(se,st),recs=recsOf(sid),note=noteOf(sid),status=attOf(sid)?.status||'';
     const blocked=q.blocked.has(sid_(sid)),queued=q.queued.has(sid_(sid)),syncLabel=blocked?'خطأ مزامنة':queued?'بانتظار المزامنة':'';
     const open=R.expanded===sid,closed=se.status==='closed';
-    const latest=recs.at(-1);
+    const latest=recs.filter(r=>matchesSession(se.session_type,r.activity_type)).at(-1);
     const sub=[lesson&&stt==='RECITED'?'تم تسجيل المشاركة':statusLabel(stt,recs.length),behLabel(note?.behavior||'normal'),syncLabel].filter(Boolean).join(' · ');
     const quick=closed?'':`<div class="nr-quick" onclick="event.stopPropagation()">
         <button type="button" class="nr-qb ${status==='present'||status==='late'?'on-ok':''}" title="حاضر" aria-label="حاضر" onclick="NSR.setAtt('${h(sid)}','present')">${ic('CheckCircle',22)}</button>
@@ -357,7 +363,7 @@
     let quickActs='';
     if(!lesson){
       const keys=new Set(planSnapshots(sid,se.session_date).flatMap(s=>s.acts.map(a=>a.key)));
-      const acts=prog?[['tilawah','تلاوة'],['test','اختبار']]:isTathbit(st)?[['tathbit','تثبيت']]:[['new_hifz','حفظ'],['review_near','مراجعة'],...((!keys.size||keys.has('sard'))?[['sard','سرد']]:[])];
+      const acts=(prog?[['tilawah','تلاوة'],['test','اختبار']]:isTathbit(st)?[['tathbit','تثبيت'],['sard','سرد'],['test','اختبار']]:[['new_hifz','حفظ'],['review_near','مراجعة'],['sard','سرد'],['test','اختبار']]).filter(([k])=>matchesSession(se.session_type,k));
       quickActs=`<div class="nr-acts" style="--n:${Math.min(4,acts.length)}">${acts.map(([k,l])=>`<button type="button" class="nx-btn nx-outlined nr-act" ${closed?'disabled':''} onclick="NSR.recite('${h(sid)}','${k}')"><span>${l}</span></button>`).join('')}</div>`;
     }
     const bottom=`<div class="nr-actions2">
@@ -373,7 +379,9 @@
       <button type="button" class="nr-sugg" onclick="NSR.recite('${h(sid)}','${type}','${h(planId)}')">${ic('Mic',17)}<span>${action}</span></button></div>`;
   }
   function planCardHtml(sid,se,snaps){
-    const all=snaps.flatMap(s=>s.acts.map(a=>({plan:s.plan,a})));
+    const allowed=allowedDutyKeys(se.session_type);
+    if(!allowed.length)return '';
+    const all=snaps.flatMap(s=>s.acts.filter(a=>allowed.includes(a.key)).map(a=>({plan:s.plan,a})));
     const pick=(k)=>all.find(x=>x.a.key===k&&x.a.scheduledToday);
     const hifz=pick('hifz'),sard=pick('sard'),review=pick('review'),tath=pick('tathbit'),hasTathPlan=all.some(x=>x.a.key==='tathbit');
     const anyScheduled=[hifz,tath,sard,review].filter(Boolean);
@@ -382,7 +390,7 @@
       const t=tath.a;
       body+=dutyRow('مقرر التثبيت اليوم',t.assignment?assignmentText(t.assignment):t.needsStart?'التثبيت مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة.':'التثبيت مقرر اليوم؛ اختر النطاق المطلوب.','MenuBook',t.needsStart?'تحديد بداية التثبيت':'تسميع التثبيت',sid,'tathbit',tath.plan.id);
     }
-    if(!hifz&&!tath){
+    if(!hifz&&!tath&&allowed.includes('hifz')){
       const nextA=all.find(x=>x.a.key===(hasTathPlan?'tathbit':'hifz'))?.a.nextDuty;
       body+=`<div class="nr-duty nr-duty-none"><div class="nr-duty-h">${ic('EventBusy',20)}<div><b>${hasTathPlan?'لا يوجد تثبيت مقرر اليوم':'لا يوجد حفظ مقرر اليوم'}</b><small class="nr-wrap2">${h(nextA?`غدًا/القادم ${String(nextA.date).slice(0,10)}: ${assignmentText(nextA.assignment)}`:'سيظهر الحفظ في يومه المعتمد ضمن الخطة الذكية.')}</small></div></div></div>`;
     }else if(hifz){
@@ -409,7 +417,7 @@
       const x=all.find(y=>y.a.key===k&&!y.a.scheduledToday&&y.a.extraAssignment);
       if(x)body+=dutyRow(`ورد إضافي اليوم — ${h(x.a.label||'')}`,assignmentText(x.a.extraAssignment),'Add','سمّع الآن',sid,k==='hifz'?'new_hifz':k==='review'?'review_near':k,x.plan.id);
     }
-    if(!anyScheduled.length&&!hifz)body+=`<p class="nr-hint">لا توجد أنشطة أخرى مجدولة لهذا اليوم.</p>`;
+    if(!anyScheduled.length&&!hifz)body+=`<p class="nr-hint">${se.session_type==='sard'?'لا يوجد سرد مقرر اليوم':'لا توجد أنشطة أخرى مجدولة لهذا اليوم.'}</p>`;
     return `<section class="nr-plan"><header>${ic('AutoAwesome',20)}<div><small>المقرر الذكي اليوم</small><span>${h(se.session_date)}</span></div></header>${body}</section>`;
   }
 
@@ -592,10 +600,11 @@
     return {session_id:seId,student_id:sid,activity_type:d.activity_type,input_method:d.input_method||'ayahs',start_surah:d.start_surah||null,start_ayah:d.start_ayah||null,end_surah:d.end_surah||null,end_ayah:d.end_ayah||null,start_page:d.start_page||null,end_page:d.end_page||null,pages_count:Number(d.pages_count)||0,ayahs_count:Number(d.ayahs_count)||0,surahs_count:Number(d.surahs_count)||0,mistakes:Number(d.mistakes)||0,prompts:Number(d.prompts)||0,teacher_note:d.teacher_note||null,selected_surahs:arr(d.selected_surahs),selection_data:Object.assign({mode:d.input_method||'ayahs',selected_juz:[],start_global:null,end_global:null,qcf_line_keys:[]},sd),created_by:d.created_by||uid()};
   }
   /** mirrors the row->data mapping + decorations of the legacy submit handler */
-  function finishRow(se,sid,data,dbId){
+  function finishRow(se,sid,data,dbId,preserveExisting=false){
     const sd=data.selection_data||{};
+    if(preserveExisting&&v2Assessment(data)&&dbId)return {dbId,data:window.rc27AfterDecorate?window.rc27AfterDecorate(data):data,preserveExistingV2:true};
     const fake={dataset:{dbId:dbId||'',tilawah:JSON.stringify(sd.tilawah_assessment||null)}};
-    if(!sd.smart_plan_id&&typeof window.halaqatiResolveSmartPlanForRecitation==='function'){
+    if(!isProgramSession(se)&&!sd.smart_plan_id&&typeof window.halaqatiResolveSmartPlanForRecitation==='function'){
       try{const p=window.halaqatiResolveSmartPlanForRecitation({studentId:sid,sessionId:se.id,activityType:data.activity_type,startPage:data.start_page,endPage:data.end_page});if(p){sd.smart_plan_id=p.id;sd.smart_plan_type=p.plan_type}}catch(_e){}
     }
     if(sd.smart_plan_id&&!sd.smart_plan_date)sd.smart_plan_date=se.session_date||null;
@@ -611,7 +620,7 @@
     return {sessionId:se.id,studentId:sid,attendance,note,rows,existingRecIds:recsOf(sid).map(r=>r.id)};
   }
   function otherRows(se,sid,exceptId){
-    return recsOf(sid).filter(r=>sid_(r.id)!==sid_(exceptId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id));
+    return recsOf(sid).filter(r=>sid_(r.id)!==sid_(exceptId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id,true));
   }
   function commitReport(se,payload){
     if(state.demo){toast('تم حفظ التقرير التجريبي');return false}
@@ -663,26 +672,12 @@
   };
   NS.closeConfirm=function(){
     const se=curSession();if(!se)return;const c=listCtx(se),sm=c.summary;
-    const text=sm.unmarked>0?`يوجد طلاب لم يُرصدوا: ${sm.unmarked}. عند الإغلاق يُسجَّل غير المرصود غائبًا، ويُعتمد الحاضر بلا تسميع «لم يُسمّع».`:'اكتمل رصد جميع الطلاب. راجع الملخص ثم أغلق الجلسة عندما تكون جاهزًا.';
+    const text=sm.unmarked>0?`عدد الطلاب الذين لم يُرصد حضورهم: ${sm.unmarked}. ستبقى حالتهم غير مرصودة.`:'راجع الملخص ثم أغلق شاشة الجلسة عندما تكون جاهزًا.';
     const up=canManage()&&se.status==='open'?NX.btn('رفع الجلسة',{kind:'tonal',icon:'CloudUpload',onclick:"NX.closeDialog('nrSumDlg');NSR.upload()"}):'';
-    NX.dialog('nrSumDlg','ملخص الجلسة قبل الإغلاق',`<p class="nx-confirm-text">${h(text)}</p>${strip(sm,c.lesson)}`,{cls:'nr-dlg-mid',footer:`${NX.btn(sm.unmarked>0?'العودة للرصد':'متابعة الجلسة',{kind:'text',onclick:"NX.closeDialog('nrSumDlg')"})}${up}${NX.btn(sm.unmarked>0?'إغلاق على أي حال':'إغلاق الجلسة',{onclick:`NSR.finish(${sm.unmarked===0})`})}`});
+    NX.dialog('nrSumDlg','الخروج من الجلسة',`<p class="nx-confirm-text">${h(text)}</p>${strip(sm,c.lesson)}`,{cls:'nr-dlg-mid',footer:`${NX.btn('متابعة الرصد',{kind:'text',onclick:"NX.closeDialog('nrSumDlg')"})}${up}${NX.btn('خروج',{onclick:'NSR.finish()'})}`});
   };
-  /** RC40 smart close: a present student with no recitation is recorded «لم يُسمّع»; an unmarked student is recorded absent. */
-  function smartCloseApply(se){
-    const c=listCtx(se);let nr=0,ab=0;
-    c.all.forEach(st=>{
-      const state0=c.states.get(st.id);
-      try{
-        if((state0==='PRESENT'||state0==='LATE')&&!c.lesson){saveNoteLocal(st.id,se.id,{participation:NOT_RECITED});nr++}
-        else if(state0==='UNMARKED'){localAttendanceSave(st.id,se.id,'absent',{excuse_reason:null,arrival_minutes_late:0});ab++}
-      }catch(_e){}
-    });
-    if(nr||ab){try{syncSoon()}catch(_e){}try{setMessage(`إغلاق ذكي: ${nr} «لم يُسمّع» · ${ab} غائب`,'success')}catch(_e){}}
-  }
-  NS.finish=function(celebrate){
+  NS.finish=function(){
     NX.closeDialog('nrSumDlg');
-    try{const se=curSession();if(se&&se.status==='open'&&canManage())smartCloseApply(se)}catch(_e){}
-    if(celebrate){try{window.RC27Motion?.celebrate()}catch(_e){}}
     closeSessionRoster();
   };
 
@@ -692,8 +687,10 @@
   const RATINGS=[['makharij','المخارج والصفات'],['tajweed','أحكام التجويد'],['waqf_ibtida','الوقف والابتداء'],['fluency','الطلاقة والترتيل']];
 
   function defaultType(se,st){
+    const explicit=({sard:'sard',test:'test',tajweed:'tilawah',tilawah:'tilawah'})[se.session_type];
+    if(explicit)return explicit;
     if(isTathbit(st))return 'review_far';
-    return ({sard:'sard',review:'review_near',test:'test',tajweed:'tilawah',tilawah:'tilawah'})[se.session_type]||'new_hifz';
+    return se.session_type==='review'?'review_near':'new_hifz';
   }
   function rangeFromRecord(r){
     const sd=r.selection_data||{},keys=arr(sd.qcf_line_keys);
@@ -713,16 +710,20 @@
   async function openRecitation(sid,seId,type,planId,existingId){
     const se=sessionOf(seId),st=studentOf(sid);if(!se||!st)return;
     if(!rosterOk(seId)){try{await loadSessionRosterData(seId)}catch(_e){}}
-    await ensurePlans([sid]);
+    const program=isProgramSession(se);
+    if(!program)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
-    let t=canonType(existing?.activity_type||type||defaultType(se,st));
-    const snap=existing?null:snapshotFor(sid,t,se.session_date,planId);
-    const exSnap=existing?snapshotFor(sid,t,se.session_date,existing.selection_data?.smart_plan_id):null;
+    const t=canonType(existing?.activity_type||type||defaultType(se,st));
+    if(v2Assessment(existing))return toast('هذا التقييم يتضمن علامات وتصحيحات V2. اعرض ملخصه هنا، واستخدم Android لتعديله دون فقد العلامات.');
+    if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
+    if(program&&!['tilawah','test'].includes(t))return toast('جلسات البرامج تقبل التلاوة والاختبار فقط');
+    const snap=existing||program?null:snapshotFor(sid,t,se.session_date,planId);
+    const exSnap=existing&&!program?snapshotFor(sid,t,se.session_date,existing.selection_data?.smart_plan_id):null;
     const useSnap=snap||exSnap;
     const assign=existing?null:(useSnap?.act?(useSnap.act.scheduledToday?useSnap.act.assignment:null)||useSnap.act.assignment||useSnap.act.extraAssignment:null);
     const ta=existing?.selection_data?.tilawah_assessment||{};
     R.rec={sid,seId,existing,type:t,range:existing?rangeFromRecord(existing):rangeFromAssignment(assign),mistakes:existing?.mistakes&&t!=='tilawah'?existing.mistakes:0,prompts:existing?.prompts||0,note:existing?.teacher_note||'',saving:false,error:null,
-      planId:existing?.selection_data?.smart_plan_id||(t==='tilawah'?null:useSnap?.plan?.id)||null,planType:existing?.selection_data?.smart_plan_type||(t==='tilawah'?null:useSnap?.plan?.plan_type)||null,planDate:existing?.selection_data?.smart_plan_date||se.session_date,
+      planId:program?null:existing?.selection_data?.smart_plan_id||(t==='tilawah'?null:useSnap?.plan?.id)||null,planType:program?null:existing?.selection_data?.smart_plan_type||(t==='tilawah'?null:useSnap?.plan?.plan_type)||null,planDate:existing?.selection_data?.smart_plan_date||se.session_date,
       tl:{riwayah:ta.riwayah||'hafs',lahn_jali:Math.max(0,+ta.lahn_jali||0),lahn_khafi:Math.max(0,+ta.lahn_khafi||0),makharij:clamp(ta.makharij,5),tajweed:clamp(ta.tajweed,5),waqf_ibtida:clamp(ta.waqf_ibtida,5),fluency:clamp(ta.fluency,5),issues:new Set(arr(ta.issue_keys))}};
     if(existing&&t==='tilawah')R.rec.mistakes=0;
     drawRec();
@@ -745,7 +746,7 @@
   }
   function recBody(){
     const D=R.rec,st=studentOf(D.sid),se=sessionOf(D.seId),d=recDerived();
-    const types=isTathbit(st)?[['review_far','تثبيت','Replay'],['tilawah','تلاوة','AutoStories']]:[['new_hifz','حفظ','MenuBook'],['review_near','مراجعة','Replay'],['sard','سرد','RecordVoiceOver'],['tilawah','تلاوة','AutoStories'],...(D.type==='test'||isProgramSession(se)?[['test','اختبار','Verified']]:[])];
+    const types=(isProgramSession(se)?[['tilawah','تلاوة','AutoStories'],['test','اختبار','Verified']]:isTathbit(st)?[['review_far','تثبيت','Replay'],['sard','سرد','RecordVoiceOver'],['test','اختبار','Verified']]:[['new_hifz','حفظ','MenuBook'],['review_near','مراجعة','Replay'],['sard','سرد','RecordVoiceOver'],['tilawah','تلاوة','AutoStories'],['test','اختبار','Verified']]).filter(([k])=>k===D.type||matchesSession(se.session_type,k));
     const rg=D.range,label=rg?(rg.mode==='surahs'&&rg.selectedSurahs.length?rg.selectedSurahs.map(surahName).join('، '):rg.mode==='juz'&&rg.selectedJuz.length?`الأجزاء ${rg.selectedJuz.join('، ')}`:rangeLabel(rg.startSurah,rg.startAyah,rg.endSurah,rg.endAyah,rg.startPage,rg.endPage)):null;
     const rangeCard=`<section class="nr-range"><div class="nr-range-h"><span class="nr-range-i">${ic('MenuBook',24)}</span><div><small>المقرر القرآني</small><b>${h(label||'لم يتم اختيار نطاق بعد')}</b></div></div>
       ${d.pages>0.0001?`<div class="nr-pills">${NX.pill(`${plain(d.pages)} صفحة`,'info')}${rg?.ayahs?NX.pill(`${rg.ayahs} آية`,'info'):''}</div>`:''}
@@ -785,7 +786,7 @@
     const btn=$id('nrRecSave');if(btn)btn.disabled=D.saving||!(d.pages>0);
   }
   NS.setType=function(k){
-    const D=R.rec;D.note=$id('nrRecNote')?.value??D.note;D.type=k;
+    const D=R.rec;if(!matchesSession(sessionOf(D.seId)?.session_type,k)&&k!==D.type)return;D.note=$id('nrRecNote')?.value??D.note;D.type=k;
     // switching the activity discards the picked range (Android: selectedQuranRange=null, pages=0) unless it came from the plan; re-apply the plan duty when one exists
     D.range=null;D.planId=null;D.planType=null;D.mushaf=null;
     if(!D.existing&&k!=='tilawah'){
@@ -809,6 +810,7 @@
     D.note=$id('nrRecNote')?.value??D.note;
     const se=sessionOf(D.seId),st=studentOf(D.sid),d=recDerived(),rg=D.range;
     if(!(d.pages>0))return;
+    if(!D.existing&&!matchesSession(se.session_type,D.type))return toast('نوع التسميع لا يطابق نوع الجلسة');
     D.error=null;
     try{
       const tl=D.type==='tilawah';
@@ -822,7 +824,7 @@
       const prevIds=others.map(r=>r.id);
       for(const r of others){
         if(sid_(r.id)===sid_(D.existing?.id)){rows.push(finishRow(se,D.sid,data,dbId))}
-        else rows.push(finishRow(se,D.sid,recData(se.id,D.sid,r),r.id));
+        else rows.push(finishRow(se,D.sid,recData(se.id,D.sid,r),r.id,true));
       }
       if(!wasEdit)rows.push(finishRow(se,D.sid,data,dbId));
       const payload=buildPayload(se,D.sid,rows);
@@ -840,7 +842,7 @@
   };
   function undoNew(seId,sid,newId,prevIds){
     const se=sessionOf(seId);if(!se)return;
-    const rows=recsOf(sid).filter(r=>sid_(r.id)!==sid_(newId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id));
+    const rows=recsOf(sid).filter(r=>sid_(r.id)!==sid_(newId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id,true));
     const payload=buildPayload(se,sid,rows);payload.existingRecIds=Array.from(new Set([...payload.existingRecIds,newId,...prevIds]));
     commitReport(se,payload);if(R.sid===sid_(seId))refreshCard(sid);snack('تم التراجع عن التسميع');
   }

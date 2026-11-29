@@ -21,26 +21,43 @@
     let box=row.querySelector('.rc27-tilawah-box');
     const type=row.querySelector('.rType')?.value;
     if(type!=='tilawah'){box?.remove();return}
-    const a=Object.assign(blank(),readAssess(row)||{});
+    const original=readAssess(row);
+    const a=Number(original?.version)===2?original:Object.assign(blank(),original||{});
     row.dataset.tilawah=JSON.stringify(a);
     if(!box){box=document.createElement('div');box.className='rc27-tilawah-box';const body=row.querySelector('.rec-body');(body||row).appendChild(box);
       box.addEventListener('change',e=>{const k=e.target.dataset?.k;if(!k)return;const cur=Object.assign(blank(),readAssess(row)||{});cur[k]=k==='riwayah'?e.target.value:Math.max(0,Number(e.target.value)||0);row.dataset.tilawah=JSON.stringify(cur);box.innerHTML=panelHtml(cur)});
     }
-    box.innerHTML=panelHtml(a);
+    box.innerHTML=Number(a.version)===2?'<div class="notice">تقييم V2 محفوظ؛ عدّل العلامات في تطبيق Android.</div>':panelHtml(a);
   }
   window.rc27SyncTilawah=mount;
   window.rc27TilawahApply=function(row,data){
     if(typeof rc27TagPhase==='function')rc27TagPhase(data);
     if(!row.dataset.dbId&&data.activity_type==='new_hifz'&&typeof rc27GapCheck==='function')rc27GapCheck(data);
     if(data.activity_type!=='tilawah')return;
-    const a=Object.assign(blank(),readAssess(row)||{}),s=score(a);
+    const original=readAssess(row);
+    if(Number(original?.version)===2){
+      data.selection_data=Object.assign({},data.selection_data,{tilawah_assessment:original});
+      data.mistakes=Number(original.lahn_jali)||0;data.prompts=0;
+      data.evaluation=evalOf(Number(original.overall_score)||0);
+      return;
+    }
+    const a=Object.assign(blank(),original||{}),s=score(a);
     a.overall_score=s;data.selection_data=Object.assign({},data.selection_data,{tilawah_assessment:a});
     data.mistakes=a.lahn_jali+a.lahn_khafi;data.prompts=0;data.evaluation=evalOf(s);
   };
   // native saveRecitation: tilawah rows carry the assessment score as safety, TILAWAH_V1 scoring and its own evaluation
   window.rc27AfterDecorate=function(d){
     const a=d.activity_type==='tilawah'&&d.selection_data?.tilawah_assessment;
-    if(a&&a.overall_score!=null){d.safety_percentage=Number(a.overall_score);d.evaluation=evalOf(Number(a.overall_score));d.scoring_version='TILAWAH_V1'}
+    if(a&&a.overall_score!=null){
+      const score=Number(a.overall_score);
+      d.safety_percentage=score;d.evaluation=evalOf(score);
+      d.scoring_version=Number(a.version)===2?'TILAWAH_V2':'TILAWAH_V1';
+      if(Number(a.version)===2){
+        const major=Math.max(0,Number(a.lahn_jali)||0),pages=Math.max(0,Number(d.pages_count)||0);
+        d.mistakes=major;d.prompts=0;d.penalty_units=major;d.penalty_per_page=pages?Math.round(major/pages*1000)/1000:0;
+        d.points=Math.round(pages*score)/100;
+      }
+    }
     return d;
   };
   // rows are created by addRecitationRow / edit loaders; mount the panel (and limit program tabs) when they appear
