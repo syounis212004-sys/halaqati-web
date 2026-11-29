@@ -282,7 +282,30 @@
       }catch(e){toast(e.message||'تعذر تحديث حالة الطالب')}
     },{danger:!back});
   };
-  NSS.recite=id=>{NX.closeDialog('nsDetail');if(typeof openDailyForStudent==='function')openDailyForStudent(id)};
+  NSS.recite=id=>{
+    const student=findStudent(id);
+    if(!student||student.status!=='active')return toast('الطالب غير نشط');
+    const scope=state.studentHalaqa&&state.studentHalaqa!=='all'?state.studentHalaqa:student.halaqa_id;
+    const memberships=ctx().mem.get(id);
+    if(!scope||(scope!==student.halaqa_id&&!memberships?.has(scope)))return toast('اختر حلقة أو برنامجًا يشارك فيه الطالب أولًا');
+    const sessions=(state.sessions||[]).filter(session=>session.halaqa_id===scope&&session.session_date===T()&&session.status==='open'
+      &&!session.activity_data?.archived&&['tasmee','sard','review','test','tilawah','tajweed'].includes(session.session_type));
+    NX.closeDialog('nsDetail');
+    if(!sessions.length)return toast('لا توجد جلسة تسميع أو تلاوة مفتوحة اليوم في هذا النشاط');
+    const open=session=>openDailyForStudent(id,session.id);
+    if(sessions.length===1)return open(sessions[0]);
+    S.recitationChoices={sessions,open};
+    NX.dialog('nsSessionChoice','اختر جلسة اليوم',sessions.map((session,index)=>
+      NX.btn(session.title||(typeof sesAr!=='undefined'&&sesAr[session.session_type])||'جلسة',{full:true,onclick:`NSS.pickStudentSession(${index})`}),
+    ).join(''),{cls:'nx-small-dlg'});
+  };
+  NSS.pickStudentSession=index=>{
+    const choice=S.recitationChoices,session=choice?.sessions[index];
+    if(!session)return;
+    S.recitationChoices=null;
+    NX.closeDialog('nsSessionChoice');
+    return choice.open(session);
+  };
   NSS.rowClick=(e,id)=>{if(e.target.closest('input,button,a'))return;NSS.selectRow(id)};
   NSS.selectRow=id=>{
     S.panelId=id;
@@ -417,35 +440,19 @@
   document.addEventListener('click',e=>{document.querySelectorAll('.ns-ga-list:not([hidden])').forEach(l=>{if(!l.parentElement.contains(e.target))l.hidden=true})});
 
   NSS.guardianLink=async sid=>{
-    const list=masterStudents().filter(s=>s.status!=='withdrawn');
-    if(!list.length)return;
-    S.gl={sid:sid||list[0].id,saving:false,err:null};
-    let cur='';const st0=findStudent(S.gl.sid);cur=(st0&&st0._guardian_id)||'';
-    if(online()){try{const g=await db.from('student_guardians').select('guardian_id').eq('student_id',S.gl.sid).eq('is_primary',true).maybeSingle();cur=(g.data&&g.data.guardian_id)||cur}catch(e){}}
-    const g0=gAccounts().find(x=>x.id===cur)||null;
-    S.ga.gl={q:g0?(g0.full_name||''):'',sel:g0,onPick:null};
-    paintGL(list);
+    const list=masterStudents().filter(s=>s.status!=='withdrawn');if(!list.length)return;
+    S.gl={sid:sid||list[0].id,account:state.user?.id,rows:[],loading:true,err:null};paintGL(list);await NSS.glStudent(S.gl.sid);
   };
   function paintGL(list){
-    const G=S.gl;list=list||masterStudents().filter(s=>s.status!=='withdrawn');
-    const body=`${G.err?NX.notice(h(G.err),'danger'):''}${NX.select('الطالب',list.map(s=>({value:s.id,label:s.full_name})),{id:'nsGlStudent',value:G.sid,onchange:'NSS.glStudent(this.value)'})}${gaHtml('gl')}`;
-    NX.dialog('nsGuardian','ربط ولي الأمر بالطالب',body,{cls:'ns-gl-dlg',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('nsGuardian')",disabled:G.saving})}${NX.btn(G.saving?'جاري الحفظ…':'حفظ الربط',{disabled:G.saving||!G.sid,onclick:'NSS.glSave()'})}`});
+    const G=S.gl;if(!G)return;list=list||masterStudents().filter(s=>s.status!=='withdrawn');
+    const body=`${G.err?NX.notice(h(G.err),'danger'):''}${NX.select('الطالب',list.map(s=>({value:s.id,label:s.full_name})),{id:'nsGlStudent',value:G.sid,onchange:'NSS.glStudent(this.value)'})}${NX.notice('جميع الروابط المعتمدة متساوية. إضافة ولي أمر تتم بطلب ربط من حسابه ثم الاعتماد.','info')}${G.loading?'جارٍ تحميل الارتباطات…':G.rows.map((row,i)=>{const account=gAccounts().find(g=>g.id===row.guardian_id);return `<div class="nx-row"><div class="nx-grow"><b>${h(account?gLabel(account):'ولي أمر مرتبط')}</b><small>${h(row.relation||'ولي أمر')}</small></div>${state.profile?.role==='admin'?NX.btn('إزالة الارتباط',{kind:'outlined',onclick:`NSS.glRemove(${i})`}):''}</div>`}).join('')||'<p>لا توجد روابط معتمدة متاحة.</p>'}`;
+    NX.dialog('nsGuardian','أولياء أمور الطالب',body,{cls:'ns-gl-dlg',footer:NX.btn('إغلاق',{kind:'text',onclick:"NX.closeDialog('nsGuardian')"})});
   }
   NSS.glStudent=async id=>{
-    S.gl.sid=id;let cur=(findStudent(id)||{})._guardian_id||'';
-    if(online()){try{const g=await db.from('student_guardians').select('guardian_id').eq('student_id',id).eq('is_primary',true).maybeSingle();cur=(g.data&&g.data.guardian_id)||cur}catch(e){}}
-    const g0=gAccounts().find(x=>x.id===cur)||null;S.ga.gl.sel=g0;S.ga.gl.q=g0?(g0.full_name||''):'';paintGL();
+    const G=S.gl;if(!G||G.account!==state.user?.id||!masterStudents().some(s=>s.id===id))return;G.sid=id;G.rows=[];G.loading=true;G.err=null;paintGL();
+    try{if(!online())throw Error('يلزم اتصال لعرض روابط أولياء الأمور الحالية');const r=await db.from('student_guardians').select('guardian_id,relation').eq('student_id',id);if(r.error)throw r.error;if(S.gl!==G||G.sid!==id||G.account!==state.user?.id)return;G.rows=r.data||[];}catch(e){if(G.sid===id)G.err=e.message||'تعذر تحميل الروابط'}finally{if(S.gl===G&&G.sid===id&&G.account===state.user?.id){G.loading=false;paintGL()}}
   };
-  NSS.glSave=async()=>{
-    const G=S.gl;if(G.saving)return;G.saving=true;paintGL();
-    try{
-      await saveMasterLocal('student',G.sid,{},{guardianProvided:true,guardianId:S.ga.gl.sel?S.ga.gl.sel.id:null});
-      NX.closeDialog('nsGuardian');toast('تم حفظ ربط ولي الأمر');render();
-      if(S.det&&S.det.id===G.sid)loadDetail(G.sid);
-      if(S.profileId===G.sid)loadProfile(G.sid);
-    }catch(e){G.saving=false;G.err=e.message||'تعذر ربط ولي الأمر';paintGL()}
-  };
-
+  NSS.glRemove=async i=>{const G=S.gl,row=G?.rows[i];if(!row||G.loading||G.account!==state.user?.id||state.profile?.role!=='admin'||!online())return;const reason=prompt('سبب إزالة ارتباط ولي الأمر المحدد:');if(!reason?.trim()||!confirm('إزالة هذا الارتباط وحده مع الحفاظ على بقية أولياء الأمور؟'))return;const sid=G.sid;G.loading=true;try{const r=await db.rpc('rc_unlink_guardian',{p_student_id:sid,p_guardian_id:row.guardian_id,p_reason:reason.trim()});if(r.error)throw r.error;if(r.data?.ok!==true)throw Error('لم يؤكد الخادم إزالة الارتباط');toast('تمت إزالة الارتباط المحدد');}catch(e){toast(e.message||'تعذرت إزالة الارتباط')}finally{if(S.gl===G&&G.account===state.user?.id)await NSS.glStudent(sid)}};
   // ====================================================================================================
   //  STUDENT EDITOR (StudentEditorDialog)
   // ====================================================================================================
@@ -457,10 +464,9 @@
     const st=id?findStudent(id):null;
     if(id&&!st&&legacyOpenStudent)return legacyOpenStudent(id);
     const act=masterHalaqas().filter(x=>x.active!==false);
-    const hid=(st&&st.halaqa_id)||(act[0]&&act[0].id)||(state.halaqas[0]&&state.halaqas[0].id)||'';
-    let gid=(st&&st._guardian_id)||'';
-    if(st&&online()){try{const g=await db.from('student_guardians').select('guardian_id,is_primary').eq('student_id',st.id).eq('is_primary',true).maybeSingle();gid=(g.data&&g.data.guardian_id)||gid}catch(e){}}
-    if(st&&!gid&&st.guardian_email)gid=((gAccounts().find(g=>String(g.email||'').toLowerCase()===String(st.guardian_email).toLowerCase()))||{}).id||'';
+    const preferred=act.find(group=>group.id===state.studentHalaqa);
+    const hid=(st&&st.halaqa_id)||preferred?.id||(act.length===1?act[0].id:'');
+    const gid='';
     const sec=new Set(((window.RC27&&window.RC27.memberships)||[]).filter(m=>st&&m.student_id===st.id&&m.status==='active'&&m.halaqa_id!==hid).map(m=>m.halaqa_id));
     S.ed={id:id,name:(st&&st.full_name)||'',nid:(st&&st.national_id)||'',phone:(st&&st.phone)||'',grade:(st&&st.school_grade)||'',dob:(st&&st.date_of_birth)||'',gender:(st&&st.gender)||'',hid,sec,orig:new Set(sec),cat:(st&&st.category_id)||'',track:st?(st.track_code==='sard'?'general_hifz':(st.track_code||'general_hifz')):'general_hifz',status:(st&&st.status)||'active',join:(st&&st.enrollment_date)||T(),program:(st&&st.program_name)||'',teacher:(st&&st.primary_teacher_id)||'',gphone:(st&&st.guardian_phone)||'',address:(st&&st.address)||'',notes:(st&&st.notes)||'',file:null,err:null,saving:false};
     const g0=gAccounts().find(x=>x.id===gid)||null;
@@ -476,7 +482,7 @@
   const edDate=(k,label)=>NX.field(label,{html:`<div class="ns-date"><input id="nsEd-${k}" type="date" value="${h(S.ed[k])}" onchange="NSS.ed('${k}',this.value)"><button type="button" class="nx-iconbtn" aria-label="${label}" onclick="const i=this.previousElementSibling;try{i.showPicker()}catch(e){i.focus()}">${ic('CalendarMonth',22)}</button></div>`});
   function paintEditor(first){
     const E=S.ed;if(!E)return;
-    const act=edHalaqas(),secOpts=masterHalaqas().filter(x=>x.id!==E.hid&&x.active!==false&&x.allow_secondary_members!==false);
+    const act=edHalaqas(),secOpts=masterHalaqas().filter(x=>x.id!==E.hid&&x.active!==false&&x.allow_secondary_members!==false&&x.halaqa_type&&x.halaqa_type!=='regular');
     const body=`${E.err?`<div id="nsEdErr">${NX.notice(h(E.err),'danger')}</div>`:'<div id="nsEdErr"></div>'}${online()?'':NX.notice('سيُحفظ التعديل على هذا الجهاز ويُرفع تلقائيًا عند عودة الإنترنت.','warning')}
       <div class="ns-ed-grid">
         ${edIn('name','الاسم الكامل',{cls:'wide'})}${edIn('nid','رقم الهوية',{inputmode:'numeric'})}${edIn('phone','هاتف الطالب',{inputmode:'tel'})}
@@ -489,7 +495,7 @@
         <div class="nx-field"><span>المسار</span>${NX.chips([['general_hifz','الحفظ العام'],['tathbit','التثبيت']].map(([k,l])=>({label:l,selected:E.track===k,check:false,onclick:`NSS.edSet('track','${k}')`})),{wrap:true})}</div>
         <div class="nx-field"><span>الحالة</span>${NX.chips([['active','نشط'],['inactive','غير نشط'],['suspended','موقوف'],['withdrawn','منسحب']].map(([k,l])=>({label:l,selected:E.status===k,check:false,onclick:`NSS.edSet('status','${k}')`})),{wrap:true})}</div>
         ${edDate('join','تاريخ الالتحاق')}${edIn('program','البرنامج')}
-        <div class="wide">${gaHtml('ed')}</div>
+        <div class="wide">${NX.notice('روابط أولياء الأمور تعتمد بطلبات الربط، ولا يتغير أي ارتباط عند تعديل بيانات الطالب.','info')}</div>
         ${edIn('gphone','جوال ولي الأمر',{inputmode:'tel'}).replace('id="nsEd-gphone"','id="nsEdGPhone"')}${edIn('address','العنوان')}
         ${NX.field('ملاحظات',{cls:'wide',html:`<textarea id="nsEd-notes" rows="2" oninput="NSS.ed('notes',this.value)">${h(E.notes)}</textarea>`})}
         ${NX.field('صورة الطالب',{cls:'wide',html:`<input id="nsEd-file" type="file" accept="image/png,image/jpeg,image/webp" onchange="NSS.edFile(this)">`,hint:E.file?h(E.file.name):''})}
@@ -507,14 +513,36 @@
   NSS.edHalaqa=v=>{S.ed.hid=v;S.ed.sec.delete(v);if(S.ed.cat&&!edCats().some(c=>c.id===S.ed.cat))S.ed.cat='';paintEditor()};
   NSS.edFile=i=>{S.ed.file=i.files&&i.files[0]||null;const s=i.parentElement.querySelector('small');if(s)s.textContent=S.ed.file?S.ed.file.name:''};
   async function saveMemberships(sid,E){
-    const same=E.sec.size===E.orig.size&&[...E.sec].every(x=>E.orig.has(x));
-    if(same)return;
-    if(!online()){toast('تغيير البرامج الإضافية يحتاج اتصالاً بالإنترنت');return}
-    const today=T(),ex=await db.from('student_halaqa_memberships').select('*').eq('student_id',sid);
-    const by=new Map((ex.data||[]).map(m=>[m.halaqa_id,m]));
-    for(const hid of E.sec){if(hid===E.hid)continue;const r=await db.from('student_halaqa_memberships').upsert({student_id:sid,halaqa_id:hid,membership_type:'participant',status:'active',joined_at:(by.get(hid)&&by.get(hid).joined_at)||today,ended_at:null,updated_at:new Date().toISOString()},{onConflict:'student_id,halaqa_id'});if(r.error)throw r.error}
-    for(const [hid,row] of by){if(!hid||E.sec.has(hid)||row.status!=='active')continue;const r=await db.from('student_halaqa_memberships').update({status:'withdrawn',ended_at:today,updated_at:new Date().toISOString()}).eq('student_id',sid).eq('halaqa_id',hid);if(r.error)throw r.error}
-    const RC=window.RC27;if(RC){RC.memberships=(RC.memberships||[]).filter(m=>m.student_id!==sid).concat([...E.sec].filter(x=>x!==E.hid).map(hid=>({student_id:sid,halaqa_id:hid,status:'active'})))}
+    const added=[...E.sec].filter(hid=>hid!==E.hid&&!E.orig.has(hid));
+    const removed=[...E.orig].filter(hid=>hid!==E.hid&&!E.sec.has(hid));
+    if(!added.length&&!removed.length)return;
+    if(!online())throw new Error('تغيير البرامج الإضافية يحتاج اتصالاً بالإنترنت');
+    const today=T();
+    const existing=await db.from('student_halaqa_memberships').select('*').eq('student_id',sid);
+    if(existing.error)throw existing.error;
+    const by=new Map((existing.data||[]).map(m=>[m.halaqa_id,m]));
+    const updateCache=row=>{
+      const rc=window.RC27;
+      if(!rc)return;
+      rc.memberships=(rc.memberships||[]).filter(m=>m.student_id!==sid||m.halaqa_id!==row.halaqa_id);
+      rc.memberships.push(row);
+    };
+    for(const hid of added){
+      const previous=by.get(hid);
+      if(previous?.status==='active')continue;
+      const payload={student_id:sid,halaqa_id:hid,membership_type:'participant',status:'active',joined_at:previous?.joined_at||today,ended_at:null,updated_at:new Date().toISOString()};
+      const result=await db.rpc('rc_enroll_student_v12',{p_student_id:sid,p_halaqa_id:hid,p_student:null,p_program_ids:[]});
+      if(result.error)throw result.error;if(result.data?.ok!==true)throw Error('لم يؤكد الخادم العضوية');
+      updateCache(payload);
+    }
+    for(const hid of removed){
+      const previous=by.get(hid);
+      if(previous?.status!=='active')continue;
+      const patch={status:'withdrawn',ended_at:today,updated_at:new Date().toISOString()};
+      const result=await db.from('student_halaqa_memberships').update(patch).eq('student_id',sid).eq('halaqa_id',hid);
+      if(result.error)throw result.error;
+      updateCache({...previous,...patch});
+    }
   }
   NSS.edSave=async()=>{
     const E=S.ed;if(!E||E.saving)return;
@@ -530,8 +558,11 @@
       const obj={full_name:name,halaqa_id:hid,gender:E.gender||null,national_id:nid||null,phone:nz(E.phone),date_of_birth:E.dob||null,category_id:E.cat||null,track_code:E.track||null,status:E.status||'active',program_name:nz(E.program),school_grade:nz(E.grade),primary_teacher_id:E.teacher||((!state.networkVerified&&old&&old.primary_teacher_id)?old.primary_teacher_id:null),guardian_phone:nz(E.gphone),enrollment_date:E.join||T(),address:nz(E.address),notes:E.notes||null,photo_path:photoPath};
       if(E.status==='withdrawn'&&(!old||old.status!=='withdrawn')){obj.withdrawn_at=new Date().toISOString();obj.withdrawn_by=state.user&&state.user.id}
       if(E.status!=='withdrawn'&&old&&old.status==='withdrawn'){obj.withdrawn_at=null;obj.withdrawn_by=null}
-      await saveMasterLocal('student',stableId,obj,{guardianProvided:true,guardianId:S.ga.ed.sel?S.ga.ed.sel.id:null});
-      try{await saveMemberships(stableId,E)}catch(err){toast('تعذر حفظ البرامج الإضافية: '+(err.message||err))}
+      const pendingEnrollment=masterPendingUpsert('student',stableId)?.enrollmentPrograms;
+      if(!id||Array.isArray(pendingEnrollment)){
+        const programs=[...E.sec].filter(x=>x!==hid);window.HalaqatiScopeEnrollment.enrollmentArgs(stableId,obj,programs);
+        await saveMasterLocal('student',stableId,obj,{guardianProvided:false,enrollmentPrograms:programs});
+      }else{await saveMasterLocal('student',stableId,obj,{guardianProvided:false});try{await saveMemberships(stableId,E)}catch(err){toast('تعذر حفظ البرامج الإضافية: '+(err.message||err))}}
       NX.closeDialog('nsEditor');S.ed=null;
       toast(id?'تم حفظ تعديلات الطالب محلياً وستتم المزامنة تلقائياً':'تمت إضافة الطالب محلياً وستتم المزامنة تلقائياً');
       if(photoDeferred)toast('تم حفظ بيانات الطالب. صورة جديدة تحتاج اتصالاً مستقراً بالإنترنت لإرسالها.');
@@ -573,10 +604,10 @@
           db.from('attendance_records').select('status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date)').eq('student_id',id).gte('sessions.session_date',hf).lte('sessions.session_date',t).order('recorded_at',{ascending:false}).limit(1000),
           st.halaqa_id?db.from('sessions').select('id,session_date,session_type,title,status').eq('halaqa_id',st.halaqa_id).gte('session_date',ws).lte('session_date',we).order('session_date',{ascending:true}).limit(100):Promise.resolve({data:[]}),
           db.from('monthly_comments').select('id,student_id,month_start,teacher_comment,supervisor_comment,overall_rating,updated_at').eq('student_id',id).eq('month_start',ms).limit(1),
-          db.from('student_guardians').select('guardian_id,is_primary').eq('student_id',id).eq('is_primary',true).maybeSingle()]);
+          db.from('student_guardians').select('guardian_id,relation').eq('student_id',id)]);
         if(rec.error&&att.error)throw rec.error;
         P0.recs=rec.data||[];P0.att=att.data||[];P0.week=wk.data||[];P0.comment=(cm.data||[])[0]||null;
-        const gid=(gu.data&&gu.data.guardian_id)||st._guardian_id;P0.guardian=gAccounts().find(g=>g.id===gid)||null;
+        if(!gu.error)P0.guardians=(gu.data||[]).map(row=>gAccounts().find(g=>g.id===row.guardian_id)||{id:row.guardian_id,full_name:'ولي أمر مرتبط'});
       }catch(e){P0.err=e.message||'تعذر تحميل ملف الطالب'}
     }
     P0.loading=false;P0.refreshing=false;P0.loaded=true;
@@ -665,8 +696,8 @@
       if(!sn||!sn.progress)plan=eligible?'لا توجد خطة':'برنامج بلا خطة ذكية';
       else{const pr=sn.progress;plan=Number(pr.percentage)>=100?'أتم الخطة':Number(pr.aheadBy)>.01?`متقدم +${N(pr.aheadBy)} ص`:Number(pr.behindBy)>.01?`متأخر ${N(pr.behindBy)} ص`:'على الخطة'}
       const heroC=NX.card(`<div class="nx-row">${state.photoUrls&&state.photoUrls[st.id]?avatar(st,72):personBadge(42)}<div class="nx-grow"><h3 class="ns-pname">${h(st.full_name)}</h3><small class="nx-muted">${trackName(st.track_code)} · ${stAr(st.status)}</small></div>${manage()?NX.kebab([{label:'تعديل البيانات',icon:'Edit',onclick:()=>openStudent(st.id)},{label:'ولي الأمر',icon:'SupervisorAccount',onclick:()=>NSS.guardianLink(st.id)}],{title:'خيارات الطالب'}):''}</div><div class="ns-badges"><span class="ns-badge">${ic('Star',16)}${h(I.level)}</span><span class="ns-badge">${ic('Timeline',16)}${h(plan)}</span></div>`,{cls:'ns-ecard ns-stack'});
-      const g=P0.guardian,gd=[(g&&g.phone)||st.guardian_phone,(g&&g.email)||st.guardian_email].filter(Boolean).join(' · ');
-      const guardianC=NX.card(`<div class="nx-row">${ic('SupervisorAccount',22,'ns-pri')}<div class="nx-grow"><b class="nx-t-title-s">ولي الأمر</b><div class="nx-t-body-m">${h(g?(g.full_name||g.email):'غير مرتبط بحساب ولي أمر')}</div>${gd?`<small class="nx-muted nx-ellipsis">${h(gd)}</small>`:''}</div>${manage()?NX.btn(g?'تعديل':'ربط',{kind:'text',small:true,onclick:`NSS.guardianLink('${st.id}')`}):''}</div>`,{cls:'ns-ecard'});
+      const gs=P0.guardians||[],g=gs[0],gd=[st.guardian_phone,st.guardian_email].filter(Boolean).join(' · ');
+      const guardianC=NX.card(`<div class="nx-row">${ic('SupervisorAccount',22,'ns-pri')}<div class="nx-grow"><b class="nx-t-title-s">ولي الأمر</b><div class="nx-t-body-m">${h(gs.length?gs.map(g=>g.full_name||g.email||'ولي أمر مرتبط').join('، '):'لا توجد روابط متاحة للعرض')}</div>${gd?`<small class="nx-muted nx-ellipsis">${h(gd)}</small>`:''}</div>${manage()?NX.btn(g?'تعديل':'ربط',{kind:'text',small:true,onclick:`NSS.guardianLink('${st.id}')`}):''}</div>`,{cls:'ns-ecard'});
       const qa=NX.card(`<div class="ns-qa"><div>${ic('Verified',20,'ns-pri')}<b>جودة التسميع</b><span class="ns-big">${I.avg==null?'—':N(I.avg)+'%'}</span><small>${I.mistakes} خطأ · ${I.prompts} تلقين</small></div><div>${ic('EventAvailable',20,'ns-pri')}<b>الحضور</b><span class="ns-big">${I.present+I.late} حاضر</span><small>${I.absent} غائب · ${I.excused} بعذر · ${I.late} متأخر</small></div></div>`,{cls:'ns-ecard'});
       const follow=NX.card(`<div class="nx-t-title-m ns-b">لماذا يحتاج متابعة؟</div>${I.reasons.length?I.reasons.map(r=>`<div class="ns-reason">${ic('WarningAmber',18)}<span>${h(r)}</span></div>`).join(''):'<p class="ns-ok">لا توجد أسباب متابعة حرجة حاليًا</p>'}`,{cls:'ns-ecard ns-stack'});
       const cmt=(P0.comment&&P0.comment.teacher_comment)||'';

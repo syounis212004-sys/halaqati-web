@@ -59,7 +59,7 @@
       ? state.reportData.students
       : (typeof activeStudents==='function'?activeStudents():(state.students||[]));
     rows=(rows||[]).filter(s=>s&&s.status!=='withdrawn');
-    if(state.reportHalaqa&&state.reportHalaqa!=='all') rows=rows.filter(s=>s.halaqa_id===state.reportHalaqa);
+    if(!Array.isArray(state.reportData?.students)){const ids=reportIds();const wanted=new Set(window.HalaqatiScopeEnrollment.reportStudentIds(rows,window.RC27?.memberships||[],ids));rows=rows.filter(s=>wanted.has(s.id));}
     const track=trackOverride??state.reportTrack??'all';
     if(track&&track!=='all') rows=rows.filter(s=>s.track_code===track);
     return rows.slice().sort((a,b)=>String(a.full_name||'').localeCompare(String(b.full_name||''),'ar'));
@@ -69,7 +69,8 @@
 
   /* Dedicated report loader: server first. Offline fallback only uses a complete report previously loaded from the server. */
   const REPORT_CACHE_PREFIX='halaqati_v2404_report_cache_';
-  function reportCacheStorageKey(){return REPORT_CACHE_PREFIX+String(state.user?.id||'guest')}
+  const reportIds=()=>window.HalaqatiScopeEnrollment.reportScopeIds(typeof rc27Scope==='function'?rc27Scope():{hs:state.halaqas||[]},state.reportHalaqa||'all');
+  function reportCacheStorageKey(){return REPORT_CACHE_PREFIX+String(state.user?.id||'guest')+'_'+reportIds().join(',')}
   function saveSuccessfulReportCache(){
     try{
       const payload={version:1,key:reportKey(),savedAt:new Date().toISOString(),data:state.reportData};
@@ -90,11 +91,9 @@
     return !navigator.onLine||m.includes('failed to fetch')||m.includes('network')||m.includes('load failed')||m.includes('timeout')||m.includes('abort')||m.includes('offline')
   }
   async function loadServerReportData(b,filters){
-    const students=await fetchPaged(()=>{
-      let q=db.from('students').select('*').neq('status','withdrawn').order('full_name').order('id');
-      if(filters.halaqa!=='all') q=q.eq('halaqa_id',filters.halaqa);
-      return q;
-    });
+    if(!filters.scopeIds.length)throw Error('نطاق التقرير غير متاح');
+    let students=await fetchPaged(()=>db.from('students').select('*').neq('status','withdrawn').order('full_name').order('id'));
+    const memberships=await fetchPaged(()=>db.from('student_halaqa_memberships').select('student_id,halaqa_id,status').in('halaqa_id',filters.scopeIds).eq('status','active').order('student_id').order('halaqa_id'));
     state.networkVerified=true;state.offline=false;try{updateSyncBadge()}catch(_e){}
 
     const sessions=await fetchPaged(()=>{
@@ -102,13 +101,13 @@
         .neq('status','cancelled')
         .gte('session_date',b.from).lte('session_date',b.to)
         .order('session_date',{ascending:true}).order('id');
-      if(filters.halaqa!=='all') q=q.eq('halaqa_id',filters.halaqa);
+      q=q.in('halaqa_id',filters.scopeIds);
       if(filters.sessionType!=='all') q=q.eq('session_type',filters.sessionType);
       return q;
     });
 
     const sessionIds=sessions.map(x=>x.id);
-    const studentIds=students.map(x=>x.id);
+    let studentIds=[];
     let attendance=[],recitations=[],notes=[],points=[],goals=[],monthlyComments=[];
 
     if(sessionIds.length){
@@ -119,6 +118,7 @@
       ]);
     }
 
+    studentIds=window.HalaqatiScopeEnrollment.reportStudentIds(students,memberships,filters.scopeIds,[...attendance,...recitations,...notes]);const visible=new Set(studentIds);students=students.filter(s=>visible.has(s.id));
     if(studentIds.length){
       const firstMonth=b.from.slice(0,7)+'-01';
       const lastMonth=b.to.slice(0,7)+'-01';
@@ -147,8 +147,8 @@
     state.reportHalaqa=state.reportHalaqa||'all';
     state.reportSessionType=state.reportSessionType||'all';
     const key=reportKey(),userId=state.user?.id;
-    const filters={halaqa:state.reportHalaqa,sessionType:state.reportSessionType};
-    const current=()=>state.user?.id===userId&&reportKey()===key;
+    const filters={halaqa:state.reportHalaqa,sessionType:state.reportSessionType,scopeIds:reportIds()};
+    const current=()=>state.user?.id===userId&&reportKey()===key&&reportIds().join(',')===filters.scopeIds.join(',');
     state.reportLoading=true;state.reportError='';state.reportLoadedKey='';state.reportData=null;
     state.reportSource='';state.reportUpdatedAt='';
     render();

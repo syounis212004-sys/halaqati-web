@@ -1,6 +1,7 @@
 /* Hydrates the static landing markup (see markup.js). Lazy chunk: never loaded for signed-in users.
    GSAP + ScrollTrigger are imported on demand, only when motion is allowed; without them every section is already in its final state. */
 import { createDemo, recite, summary, DEMO_STUDENTS, TOTAL_PAGES } from './demo.js';
+import {mountGuidedTour} from './tour.js';
 
 /* lifecycle: one controller for listeners, a list for observers, one gsap context for motion */
 const life = new AbortController();
@@ -150,9 +151,13 @@ function setupDemo(root) {
 function setupGallery(root) {
   $$('.hl-gal', root).forEach((gal) => {
     const figs = $$('.hl-shot', gal), chips = $$('.hl-chip2', gal), segs = $$('.hl-seg button', gal);
+    const visibleChips = () => chips.filter(c => !c.hidden);
+    const updateTour = id => {const v=visibleChips(),i=v.findIndex(c=>c.dataset.screen===id);const status=$('[data-tour-status]',gal);if(status)status.textContent=i<0?'':`${i+1} / ${v.length} · ${v[i].textContent.trim()}`;const prev=$('[data-tour-prev]',gal),next=$('[data-tour-next]',gal);if(prev)prev.disabled=i<=0;if(next)next.disabled=i<0||i>=v.length-1;};
     const show = (id) => {
       figs.forEach((f) => { f.hidden = f.dataset.screen !== id; });
       chips.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.screen === id)));
+      updateTour(id);
+      const fig=figs.find(f=>f.dataset.screen===id);if(fig&&!reduced()&&!document.documentElement.hasAttribute('data-hl-paused')&&fig.animate){fig.getAnimations?.().forEach(a=>a.cancel());fig.animate([{opacity:.45,transform:'translateX(8px)'},{opacity:1,transform:'translateX(0)'}],{duration:220,easing:'ease-out'});}
     };
     const setPlatform = (p) => {
       segs.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.platform === p)));
@@ -162,6 +167,10 @@ function setupGallery(root) {
     };
     chips.forEach((c) => c.addEventListener('click', () => show(c.dataset.screen)));
     segs.forEach((b) => b.addEventListener('click', () => setPlatform(b.dataset.platform)));
+    const step=delta=>{const v=visibleChips(),i=v.findIndex(c=>c.getAttribute('aria-pressed')==='true');if(v[i+delta])show(v[i+delta].dataset.screen);};
+    $('[data-tour-prev]',gal)?.addEventListener('click',()=>step(-1));$('[data-tour-next]',gal)?.addEventListener('click',()=>step(1));
+    let start=null;const body=$('.hl-gal-body',gal);body?.addEventListener('touchstart',e=>{if(e.touches.length===1&&!e.target.closest('button,a'))start={x:e.touches[0].clientX,y:e.touches[0].clientY};else start=null;},{passive:true});body?.addEventListener('touchend',e=>{if(!start)return;const t=e.changedTouches[0],dx=t.clientX-start.x,dy=t.clientY-start.y;start=null;if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5)step(dx>0?1:-1);},{passive:true});body?.addEventListener('touchcancel',()=>{start=null;},{passive:true});
+    updateTour(chips.find(c=>c.getAttribute('aria-pressed')==='true')?.dataset.screen);
     /* hotspots: a pin and its list entry highlight each other, a second press clears */
     figs.forEach((fig) => {
       const pins = $$('.hl-pin', fig), items = $$('.hl-pinlist li', fig);
@@ -225,6 +234,7 @@ export async function mountLanding({ openApp }) {
   setupFaq(root);
   setupGallery(root);
   setupDemo(root);
+  cleanup.push(mountGuidedTour(root,openApp,reduced));
   /* GSAP is fetched on the first sign of interaction (or after 6s), keeping the initial load and main thread free */
   let started = false;
   const start = async () => {

@@ -62,6 +62,7 @@
       '</div>';
 
     var $ = function (sel) { return container.querySelector(sel); };
+    if(opts.tilawah){const types=$('.hm-types');types.hidden=true;const label=document.createElement('label');label.className='hm-tilawah-category';label.textContent='نوع علامة التلاوة ';const select=document.createElement('select');select.setAttribute('aria-label','نوع علامة التلاوة');Object.entries(opts.tilawah.categories).forEach(function(pair){const o=document.createElement('option');o.value=pair[0];o.textContent=pair[1];select.appendChild(o)});label.appendChild(select);types.before(label);ui.tilawahCategory=select.value;select.addEventListener('change',function(){ui.tilawahCategory=select.value});$('[data-act="undo"]').hidden=true;$('[data-act="redo"]').hidden=true;}
     $('[data-act="close"]').hidden = !(typeof opts.onClose === 'function' || container.closest('dialog'));
     var linesEl = $('[data-lines]'), pageEl = $('.hm-page'), liveEl = $('[data-live]'), countEl = $('[data-pagecount]'), creditEl = $('[data-credit]');
 
@@ -85,6 +86,7 @@
       countEl.textContent = digits(page);
       if (J) { var bm = $('[data-act="bookmark"]'), on = marks.indexOf(page) >= 0; bm.setAttribute('aria-pressed', String(on)); bm.setAttribute('aria-label', on ? 'إزالة العلامة المرجعية' : 'إضافة علامة مرجعية'); bm.firstChild.textContent = on ? '★' : '☆'; }
       var v = opts.getV6 ? opts.getV6() : null, html;
+      if(opts.tilawah){$('[data-score]').textContent='علامات التلاوة: '+opts.tilawah.rows().length+' · اختر التصنيف ثم علّم الكلمة؛ التصحيح من سجل العلامات.';return;}
       if (v) {
         var over = session.overLimitPages();
         html = '<span>التقدير: <b>' + digits(v.safety) + '٪ ' + H(v.label || '') + '</b></span>' +
@@ -157,11 +159,13 @@
       pageWords().forEach(function (w) { byId[w.id] = w; });
       linesEl.querySelectorAll('.hm-word').forEach(function (el) {
         var id = el.getAttribute('data-wid'), m = session.getMark(id), w = byId[id];
+        if(opts.tilawah){var marks=opts.tilawah.rows().filter(function(x){return x.word_id===id&&x.page===session.getState().page});m=marks.length?{type:marks.some(function(x){return x.class==='major'})?'mistake':'prompt'}:null;el.classList.toggle('is-corrected',marks.length>0&&marks.every(function(x){return x.correction_state==='corrected'}));}
         el.classList.toggle('is-mistake', !!m && m.type === 'mistake');
         el.classList.toggle('is-prompt', !!m && m.type === 'prompt');
         el.classList.toggle('is-harakah', !!m && m.kind === 'harakah');
         if (range && w) { total++; if (S.isAyahInRange(w.surah, w.ayah, range.startSurah || (range.selectedSurahs && range.selectedSurahs.length) ? range : Object.assign({}, range, { page: session.getState().page }))) inside++; }
-        if (m) el.setAttribute('aria-label', (w ? w.text : '') + ' — ' + (m.type === 'mistake' ? 'خطأ' : 'تلقين') + (m.kind === 'harakah' ? ' في الحركة' : m.kind === 'ayah_start' ? ' في بداية الآية' : ''));
+        if(opts.tilawah&&m)el.setAttribute('aria-label',(w?w.text:'')+' — '+opts.tilawah.rows().filter(function(x){return x.word_id===id&&x.page===session.getState().page}).map(function(x){return (opts.tilawah.categories[x.category]||x.category)+(x.correction_state==='corrected'?' مصححة':'')}).join('، '));
+        else if (m) el.setAttribute('aria-label', (w ? w.text : '') + ' — ' + (m.type === 'mistake' ? 'خطأ' : 'تلقين') + (m.kind === 'harakah' ? ' في الحركة' : m.kind === 'ayah_start' ? ' في بداية الآية' : ''));
         else if (w) el.setAttribute('aria-label', w.text);
       });
       var chip = $('[data-inrange]'); if (chip) chip.textContent = !total || !inside ? '' : inside === total ? 'ضمن المقرر' : 'جزء من المقرر';
@@ -232,7 +236,9 @@
     function setTool(t) { ui.tool = t; linesEl.classList.toggle('is-drag', t !== 'tap'); updateHud(); }
     function setType(t) { ui.type = t; updateHud(); }
     var NAME = { mistake: 'خطأ', prompt: 'تلقين' };
+    function changeTilawah(ids,erase){if(opts.tilawah.change(ids,session.getState().page,ui.tilawahCategory,erase)){paintMarks();liveEl.textContent=erase?'مُسحت علامات التلاوة':'تم تسجيل علامة التلاوة'};}
     function actOnWord(id) {
+      if(opts.tilawah)return changeTilawah([id],ui.tool==='erase');
       if (ui.tool === 'erase') return applyResult(session.eraseWords([id]), 'مُسحت العلامة');
       if (ui.tool === 'highlight') return applyResult(session.markSpan([id], ui.type, { page: session.getState().page }), 'تم وضع علامة ' + NAME[ui.type]);
       return applyResult(session.markWord(id, ui.type, { page: session.getState().page }), 'تم تبديل علامة ' + NAME[ui.type]);
@@ -262,7 +268,7 @@
       clearTimeout(ui.pressTimer); closeKinds();
       var id = w.getAttribute('data-wid');
       ui.drag = { x: e.clientX, y: e.clientY, t: Date.now(), anchor: id, current: id, moved: false, long: false };
-      if (ui.tool === 'tap') ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 450);
+      if (ui.tool === 'tap') {if(!opts.tilawah)ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 450);}
       else { try { linesEl.setPointerCapture(e.pointerId); } catch (_e) {} previewSpan([id]); }
     });
     linesEl.addEventListener('pointermove', function (e) {
@@ -277,6 +283,7 @@
       if (ui.tool === 'tap') { if (S.isTapGesture(d, { x: e.clientX, y: e.clientY, t: Date.now(), cancelled: false })) actOnWord(d.anchor); return; }
       var ids = S.spanBetween(ui.lines, d.anchor, d.current); previewSpan([]);
       if (!ids.length) return;
+      if(opts.tilawah)return changeTilawah(ids,ui.tool==='erase');
       if (ui.tool === 'erase') applyResult(session.eraseWords(ids), 'مُسحت العلامات');
       else applyResult(session.markSpan(ids, ui.type, { page: session.getState().page }), 'تم تظليل ' + ids.length + ' كلمة');
     }
@@ -321,13 +328,14 @@
     }
     container.addEventListener('keydown', function (e) {
       var t = e.target;
+      if(t&&t.tagName==='SELECT')return;
       if (t && t.tagName === 'INPUT') { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } return; }
       if (e.key === 'Escape' && pageEl.querySelector('.hm-kinds')) { e.preventDefault(); e.stopPropagation(); closeKinds(); var f = wordEl(ui.focusId); if (f) f.focus(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && t && t.classList && t.classList.contains('hm-word')) { e.preventDefault(); if (e.repeat) return; actOnWord(t.getAttribute('data-wid')); return; }
       var a = S.shortcutAction(e); if (!a) return;
       e.preventDefault();
       if (a.type === 'type') setType(a.value); else if (a.type === 'tool') setTool(a.value);
-      else if (a.type === 'undo' || a.type === 'redo') undoRedo(a.type);
+      else if (a.type === 'undo' || a.type === 'redo') {if(!opts.tilawah)undoRedo(a.type);}
       else if (a.type === 'move' && t && t.classList && t.classList.contains('hm-word')) moveFocus(a.value);
     });
 

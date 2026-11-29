@@ -75,7 +75,7 @@ function hqData(x){
 function hqMeta(x){
   if((x.halaqa_type||'regular')==='regular')return '';
   const lab=(list,k)=>(list.find(e=>e[0]===k)||[0,k==='open'?'مستوى مفتوح':k==='general_hifz'?'حفظ عام':k])[1];
-  return [cs(x.program_specialization)&&lab(SPECS,x.program_specialization),cs(x.program_level)&&lab(LEVELS,x.program_level),cs(x.assessment_type)&&x.assessment_type!=='none'&&lab(ASSESS,x.assessment_type)].filter(v=>v&&v!=='null').join(' · ');
+  return [cs(x.program_specialization)&&lab(SPECS,x.program_specialization),cs(x.program_level)&&lab(LEVELS,x.program_level),cs(x.program_stage)&&lab(STAGES,x.program_stage),cs(x.assessment_type)&&x.assessment_type!=='none'&&lab(ASSESS,x.assessment_type)].filter(v=>v&&v!=='null').join(' · ');
 }
 function hqKebab(x){
   const arc=isArch(x),act=x.active!==false;
@@ -192,6 +192,7 @@ G.archive=async function(id){
 let F=null;
 const SPECS=[['hifz','حفظ'],['intensive_hifz','حفظ مكثف'],['tathbit','تثبيت'],['tilawah','تلاوة'],['tajweed_theory','تجويد نظري'],['tajweed_applied','تجويد تطبيقي'],['noorani','القاعدة النورانية'],['ijazah','إجازة'],['qiraat','قراءات'],['teacher_training','تأهيل محفظين'],['reading_support','علاج ضعف القراءة'],['selected_surahs','سور/أجزاء محددة'],['general','برنامج عام']];
 const ASSESS=[['none','بدون تقييم'],['attendance','حضور والتزام'],['rubric','تقييم مهاري'],['exam','اختبار'],['ijazah','إجازة/سند']];
+const STAGES=[['','غير محددة'],['reading_foundations','أساسيات القراءة'],['noorani','القاعدة النورانية'],['golden_rule','القاعدة الذهبية'],['introductory','تمهيدية'],['qualifying','تأهيلية'],['advanced','متقدمة'],['sanad_preparation','إعداد للسند'],['sanad_ijazah','السند والإجازة'],['qiraat','القراءات']];
 const LEVELS=[['beginner','مبتدئ'],['intermediate','متوسط'],['advanced','متقدم'],['mixed','مختلط']];
 const defSpec=t=>t==='tajweed'?'tajweed_applied':t==='tilawah'?'tilawah':t==='training'?'teacher_training':'general';
 const hqValid=()=>F&&F.name.trim().length>=2&&(F.type==='regular'||F.ends>=F.starts);
@@ -200,15 +201,17 @@ G.hqEdit=function(id){
   const c=id?hqFind(id):null;
   F={id:c?.id||'',cur:c,name:c?.name||'',location:cs(c?.location),schedule:cs(c?.schedule_text),description:cs(c?.description),logo:isLogo(c?.logo_path)?c.logo_path:null,
     type:typeCanon(c?.halaqa_type||'regular'),kind:cs(c?.program_kind),spec:cs(c?.program_specialization),level:c?.program_level||'mixed',assess:c?.assessment_type||'none',
-    affects:!!c?.affects_primary_plan,starts:String(c?.starts_on||'').slice(0,10)||todayStr(),ends:String(c?.ends_on||'').slice(0,10)||addMonthStr(),saving:false,error:''};
+    stage:cs(c?.program_stage),days:Array.isArray(c?.session_weekdays)?c.session_weekdays.slice():null,auto:typeof c?.auto_session_enabled==='boolean'?c.auto_session_enabled:null,affects:!!c?.affects_primary_plan,starts:String(c?.starts_on||'').slice(0,10)||todayStr(),ends:String(c?.ends_on||'').slice(0,10)||addMonthStr(),saving:false,error:''};
   hqDlg();
 };
 function hqDlg(){
   const prog=F.type!=='regular';
   const types=[['regular','أساسية'],['tilawah','التلاوة والتجويد'],['training','تأهيلية'],['course','دورة']];
+  const scheduleRules=window.HalaqatiSessionSchedule,selectedDays=scheduleRules.scheduleDays(prog,F.days);
   const progBlock=prog?`
     ${NX.select('التخصص',SPECS.map(([value,label])=>({value,label})),{value:F.spec||defSpec(F.type),onchange:"NGM.hqSet('spec',this.value)"})}
     ${NX.field('طبيعة البرنامج / ملاحظة تعريفية',{value:F.kind,oninput:"NGM.hqSet('kind',this.value,1)"})}
+    ${NX.select('المرحلة التعليمية',STAGES.map(([value,label])=>({value,label})),{value:F.stage,onchange:"NGM.hqSet('stage',this.value)"})}
     <div class="ngm-fl"><span>المستوى</span>${chipGrid(LEVELS.map(([k,l])=>({label:l,selected:F.level===k,onclick:`NGM.hqSet('level','${k}')`})))}</div>
     ${NX.select('نمط التقييم',ASSESS.map(([value,label])=>({value,label})),{value:F.assess,onchange:"NGM.hqSet('assess',this.value)"})}
     <label class="ngm-switch"><span><b>يؤثر على الخطة الأساسية</b><small>فعّله فقط إذا كان إنجاز هذا البرنامج يجب أن يدخل في تقدم خطة الطالب الأساسية.</small></span><input type="checkbox" class="nx-switch" ${F.affects?'checked':''} onchange="NGM.hqSet('affects',this.checked,1)"></label>
@@ -220,6 +223,8 @@ function hqDlg(){
     ${NX.field('اسم الحلقة',{value:F.name,oninput:"NGM.hqSet('name',this.value,1)"})}
     <div class="ngm-fl"><span>نوع الحلقة / البرنامج</span>${chipGrid(types.map(([k,l])=>({label:l,selected:F.type===k,onclick:`NGM.hqSet('type','${k}')`})))}</div>
     ${progBlock}
+    <label class="ngm-switch"><span><b>إنشاء جلسة اليوم تلقائيًا</b><small>حسب أيام العمل المحددة؛ يبقى الإنشاء اليدوي متاحًا.</small></span><input type="checkbox" class="nx-switch" ${scheduleRules.automaticEnabled(prog,F.auto)?'checked':''} onchange="NGM.hqSet('auto',this.checked,1)"></label>
+    <div class="ngm-fl"><span>أيام العمل الأسبوعية</span>${chipGrid(scheduleRules.WEEKDAYS.map(([k,l])=>({label:l,selected:selectedDays.includes(k),onclick:`NGM.hqDay(${k})`})))}</div>
     <div class="ngm-two">${NX.field('المكان',{value:F.location,oninput:"NGM.hqSet('location',this.value,1)"})}${NX.field('البرنامج',{value:F.schedule,oninput:"NGM.hqSet('schedule',this.value,1)"})}</div>
     ${NX.field('الوصف',{html:`<textarea rows="3" oninput="NGM.hqSet('description',this.value,1)">${h(F.description)}</textarea>`})}
     ${prog?NX.notice('طلاب هذه الدورة يمكن إضافتهم كعضوية إضافية دون نقلهم من حلقتهم الأساسية.','info'):''}
@@ -232,6 +237,7 @@ G.hqSet=function(k,v,quiet){
   if(quiet){const b=$i('ngmHqSave');if(b)b.disabled=F.saving||!hqValid();return}
   hqDlg();
 };
+G.hqDay=function(day){if(!F)return;const days=new Set(window.HalaqatiSessionSchedule.scheduleDays(F.type!=='regular',F.days));days.has(day)?days.delete(day):days.add(day);F.days=[...days];hqDlg()};
 G.hqLogo=async function(inp){
   const f=inp.files&&inp.files[0];if(!f||!F)return;
   try{F.logo=await compressLogo(f);F.error='';hqDlg()}catch(e){F.error=err(e)||'تعذر قراءة الصورة';hqDlg()}
@@ -261,7 +267,7 @@ G.hqSave=async function(){
   F.saving=true;F.error='';hqDlg();
   const prog=F.type!=='regular',old=F.cur,t=s=>String(s||'').trim()||null;
   const obj={name:F.name.trim(),location:t(F.location),schedule_text:t(F.schedule),description:t(F.description),halaqa_type:F.type,
-    program_kind:prog?t(F.kind):null,program_specialization:prog?(F.spec||defSpec(F.type)):null,program_level:prog?F.level:null,assessment_type:prog?F.assess:null,
+    program_kind:prog?t(F.kind):null,program_specialization:prog?(F.spec||defSpec(F.type)):null,program_level:prog?F.level:null,program_stage:prog?(F.stage||null):null,session_weekdays:F.days,auto_session_enabled:F.auto,assessment_type:prog?F.assess:null,
     affects_primary_plan:prog&&F.affects,starts_on:prog?F.starts:null,ends_on:prog?F.ends:null,allow_secondary_members:true,active:old?old.active!==false:true,logo_path:F.logo||null};
   try{
     await saveMasterLocal('halaqa',F.id,obj);
@@ -347,7 +353,7 @@ G.mbToggle=async function(sid,wanted){
   try{
     if(!online()||!hasDb())throw new Error('تعذر تعديل انتساب الطالب: يلزم اتصال بالإنترنت');
     const now=new Date().toISOString(),day=todayStr();
-    if(wanted)await chk(db.from('student_halaqa_memberships').upsert({student_id:sid,halaqa_id:MB.id,membership_type:'participant',status:'active',joined_at:day,ended_at:null,updated_at:now},{onConflict:'student_id,halaqa_id'}));
+    if(wanted){const r=await db.rpc('rc_enroll_student_v12',{p_student_id:sid,p_halaqa_id:MB.id,p_student:null,p_program_ids:[]});if(r.error)throw r.error;if(r.data?.ok!==true)throw Error('لم يؤكد الخادم العضوية')}
     else await chk(db.from('student_halaqa_memberships').update({status:'withdrawn',ended_at:day,updated_at:now}).eq('student_id',sid).eq('halaqa_id',MB.id));
     const rows=memRows().filter(m=>!(m.student_id===sid&&m.halaqa_id===MB.id));rows.push({student_id:sid,halaqa_id:MB.id,status:wanted?'active':'withdrawn',membership_type:'participant'});HQ.mem=rows;
     MB.busy=null;mbRender();soft2()
@@ -548,8 +554,15 @@ function uBadge(u){
   if(!uActive(u))return NX.pill('موقوف','danger',{cls:'ngm-badge'});
   return NX.pill('نشط','success',{cls:'ngm-badge'});
 }
-const uActs=u=>u.approval_status==='pending'?['approve','reject','delete']:u.approval_status==='rejected'?['approve_again','delete']:['toggle',u.frozen?'unfreeze':'freeze','role',...(['teacher','supervisor'].includes(u.role)?['photo']:[]),'delete'];
-const ACT={approve:['اعتماد','Check','tonal'],reject:['رفض','Cancel','outlined'],approve_again:['اعتماد من جديد','Check','tonal'],toggle:null,role:['تغيير الصلاحية','ManageAccounts','outlined'],freeze:['تجميد','PauseCircle','outlined'],unfreeze:['فك التجميد','PlayCircle','outlined'],photo:['صورة','AccountCircle','outlined'],delete:['حذف نهائي','DeleteForever','outlined']};
+const uRequestedRole=u=>u.requested_role||u.role||'guardian';
+const uActs=u=>{
+  if(u.approval_status==='pending'||u.approval_status==='rejected'){
+    if(uRequestedRole(u)==='guardian')return ['review_link','delete'];
+    return u.approval_status==='pending'?['approve','reject','delete']:['approve_again','delete'];
+  }
+  return ['toggle',u.frozen?'unfreeze':'freeze','role',...(['teacher','supervisor'].includes(u.role)?['photo']:[]),'delete'];
+};
+const ACT={review_link:['طلبات الربط','FamilyRestroom','outlined'],approve:['اعتماد','Check','tonal'],reject:['رفض','Cancel','outlined'],approve_again:['اعتماد من جديد','Check','tonal'],toggle:null,role:['تغيير الصلاحية','ManageAccounts','outlined'],freeze:['تجميد','PauseCircle','outlined'],unfreeze:['فك التجميد','PlayCircle','outlined'],photo:['صورة','AccountCircle','outlined'],delete:['حذف نهائي','DeleteForever','outlined']};
 function uBtn(k,u,small){
   let [label,icon,kind]=k==='toggle'?[uActive(u)?'إيقاف':'تفعيل',uActive(u)?'PauseCircle':'PlayCircle','outlined']:ACT[k];
   if(k==='approve'&&U.busy===u.id)label='جاري…';
@@ -562,19 +575,18 @@ const uFiltered=()=>{
 function uList(){
   const rows=uFiltered();
   if(!rows.length)return NX.empty('لا توجد حسابات في هذا التصنيف',{icon:'AccountCircle'});
-  const reqOf=u=>u.requested_role||u.role||'guardian';
   const cards=rows.map(u=>{
     const admin=u.role==='admin',open=!!(U.open&&U.open[u.id]);
     return `<details class="ngm-card ngm-ucard ngm-uacc" ${open?'open':''} ontoggle="NGM.uOpen('${u.id}',this.open)"><summary>${uAv(u)}<span class="ngm-grow"><span class="ngm-name">${h(u.full_name||'مستخدم')}</span><span class="ngm-sub">${admin?'مسؤول النظام':h(roleAr(u.role))}</span></span>${uBadge(u)}<span class="ngm-uchev">${ic('ExpandMore',22)}</span></summary>
       <div class="ngm-ubody"><div class="ngm-sub ngm-mail1">${h(u.email||'—')}${u.phone?' · '+h(u.phone):''}</div>
-      <div class="ngm-lab">${admin?'':`الطلب: ${roleAr(reqOf(u))}`}</div>
+      <div class="ngm-lab">${admin?'':`الطلب: ${roleAr(uRequestedRole(u))}`}</div>
       ${u.rejection_reason?`<div class="ngm-reject">سبب الرفض: ${h(u.rejection_reason)}</div>`:''}
       ${admin?'':`<div class="ngm-uacts ngm-uacts-s">${uActs(u).map(k=>uBtn(k,u,true)).join('')}</div>`}</div></details>`}).join('');
   const trs=rows.map(u=>{
     const admin=u.role==='admin';
     return `<tr><td><div class="ngm-ucell">${u.avatar_path?uAv(u):NX.avatar(u.full_name||'م')}<div><b>${h(u.full_name||'مستخدم')}</b><small>${h(u.phone||'')}</small></div></div></td>
       <td class="ngm-mail">${h(u.email||'—')}</td>
-      <td>${admin?'مسؤول النظام':`<div>${roleAr(u.role)}</div><small>الطلب: ${roleAr(reqOf(u))}</small>`}${u.rejection_reason?`<small class="ngm-reject">سبب الرفض: ${h(u.rejection_reason)}</small>`:''}</td>
+      <td>${admin?'مسؤول النظام':`<div>${roleAr(u.role)}</div><small>الطلب: ${roleAr(uRequestedRole(u))}</small>`}${u.rejection_reason?`<small class="ngm-reject">سبب الرفض: ${h(u.rejection_reason)}</small>`:''}</td>
       <td>${uBadge(u)}</td><td><div class="ngm-racts">${admin?'—':uActs(u).map(k=>uBtn(k,u,true)).join('')}</div></td></tr>`}).join('');
   return `<div class="ngm-phone">${cards}</div><div class="ngm-desk ngm-tablewrap"><table class="ngm-table"><thead><tr><th>المستخدم</th><th>البريد</th><th>الصلاحية</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 }
@@ -608,7 +620,9 @@ async function uRun(id,fn,success){
 const uFind=id=>(state.users||[]).find(u=>u.id===id);
 G.uAct=function(k,id){
   const u=uFind(id);if(!u||U.busy)return;
-  const req=['guardian','teacher','supervisor','observer'].includes(u.requested_role)?u.requested_role:'guardian';
+  const req=uRequestedRole(u);
+  if(k==='review_link')return go('approvals');
+  if(req==='guardian'&&['approve','approve_again','reject'].includes(k))return;
   const approve=()=>chk(db.from('profiles').update({role:req,requested_role:req,approval_status:'approved',active:true,approved_at:new Date().toISOString(),approved_by:state.user?.id,rejection_reason:null}).eq('id',id));
   if(k==='approve')uRun(id,approve,'تم اعتماد الحساب');
   else if(k==='approve_again')uRun(id,approve,'تم اعتماد الحساب من جديد');
@@ -625,6 +639,8 @@ function uReject(u){
   NX.dialog('ngmRej','رفض حساب '+(u.full_name||''),NX.field('سبب الرفض (اختياري)',{html:'<textarea id="ngmRejReason" rows="3"></textarea>'}),{cls:'nx-small-dlg ngm-dlg',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('ngmRej')"})}${NX.btn('رفض الحساب',{kind:'danger',onclick:`NGM.uRejectGo('${u.id}')`})}`});
 }
 G.uRejectGo=function(id){
+  const user=uFind(id);
+  if(!user||uRequestedRole(user)==='guardian'||user.approval_status!=='pending')return;
   const reason=($i('ngmRejReason')?.value||'').trim();NX.closeDialog('ngmRej');
   uRun(id,()=>chk(db.from('profiles').update({approval_status:'rejected',active:false,rejection_reason:reason||null}).eq('id',id)),'تم رفض طلب الحساب');
 };

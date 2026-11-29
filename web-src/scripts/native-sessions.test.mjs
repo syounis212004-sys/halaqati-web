@@ -39,3 +39,30 @@ test('edits made while an older operation is syncing remain queued',async()=>{
  const ctx={console,state:{user:{id:'u'},syncing:false,offlineRosterCache:{}},syncVerifiedServerSessions:new Set(),readOfflineQueue:()=>q,writeOfflineQueue:x=>q=x,internetReachable:async()=>true,ensureServerAuthSession:async()=>true,pruneDeletedSessionOfflineData:async()=>{},readSessionMap:()=>({}),offlineOperationPriority:()=>1,applyOfflineOperation:async()=>{q=[{id:'op',type:'session',revision:1}]},updateSyncBadge:noop,captureSyncSessionDependencies:noop,clearSyncRecoverySessions:noop,sessionMapKey:()=>null,toast:noop,cacheSnapshot:noop,renderSyncStatusDialog:noop,syncQueueStats:()=>({failed:0}),setTimeout:noop};
  vm.runInNewContext(source,ctx);await ctx.syncOfflineQueue({refreshAfter:false});assert.equal(q.length,1);assert.equal(q[0].revision,1);
 });
+
+test('new queued review is mapped to tasmee but a historical edit retains review',async()=>{
+ const calls=[];const db={rpc:async(n,p)=>{calls.push([n,p]);return {data:{id:'s'}}}};
+ await api().save(db,{intent:'create',localId:'s',obj:{session_type:'review'}});
+ await api().save(db,{intent:'edit',localId:'s',obj:{session_type:'review'}});
+ assert.equal(calls[0][1].p_session_type,'tasmee');assert.equal(calls[1][1].p_session_type,'review');
+});
+test('native roster matches the session and no longer falls back to arbitrary plan',()=>{
+ const code=fs.readFileSync(new URL('../src/features/native/roster.js',import.meta.url),'utf8');
+ const start=code.indexOf('  const matchesSession='),end=code.indexOf('  const v2Assessment=',start);
+ const ctx={};vm.runInNewContext(code.slice(start,end)+'\nthis.matches=matchesSession;this.keys=allowedDutyKeys;',ctx);
+ assert.equal(ctx.matches('sard','sard'),true);assert.equal(ctx.matches('sard','new_hifz'),false);
+ assert.equal(ctx.matches('tilawah','test'),false);assert.equal(ctx.matches('test','test'),true);
+ assert.deepEqual(Array.from(ctx.keys('sard')),['sard']);assert.equal(ctx.keys('test').length,0);
+ assert.ok(!code.includes('||list[0]'));
+});
+test('V2 decoration preserves score, marks and revision',()=>{
+ const code=fs.readFileSync(new URL('../src/features/rc27/programs.js',import.meta.url),'utf8');
+ const ctx={window:{},document:{documentElement:{}},MutationObserver:class{observe(){}}};
+ // Isolate exact score/decorate definitions (no DOM/network boot).
+ const start=code.indexOf('  function evalOf('),end=code.indexOf('  // rows are created',start);
+ vm.runInNewContext(code.slice(start,end),ctx);
+ const a={version:2,overall_score:75,lahn_jali:2,revision:'r',marks:[{word_id:'2:181:5'}]};
+ const row=ctx.window.rc27AfterDecorate({activity_type:'tilawah',pages_count:2,selection_data:{tilawah_assessment:a}});
+ assert.equal(row.safety_percentage,75);assert.equal(row.scoring_version,'TILAWAH_V2');assert.equal(row.points,1.5);
+ assert.equal(row.selection_data.tilawah_assessment.revision,'r');assert.equal(row.selection_data.tilawah_assessment.marks.length,1);
+});

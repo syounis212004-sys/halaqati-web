@@ -15,7 +15,7 @@ function masterStripMeta(row){let x={...cloneJson(row||{})};for(let k of Object.
 function masterPayload(entity,row){
   let x=masterStripMeta(row),out={};
   let keys=entity==='halaqa'
-    ?['name','description','supervisor_id','location','schedule_text','active','halaqa_type','starts_on','ends_on','allow_secondary_members','program_kind','program_specialization','program_level','assessment_type','affects_primary_plan','logo_path']
+    ?['name','description','supervisor_id','location','schedule_text','active','halaqa_type','starts_on','ends_on','allow_secondary_members','program_kind','program_specialization','program_level','program_stage','session_weekdays','auto_session_enabled','assessment_type','affects_primary_plan','logo_path']
     :entity==='category'
       ?['halaqa_id','name','min_age','max_age','description','active','created_by']
       :['full_name','user_id','halaqa_id','primary_teacher_id','date_of_birth','phone','guardian_phone','enrollment_date','status','photo_path','notes','target_pages_weekly','target_review_pages_weekly','guardian_email','gender','national_id','program_name','school_grade','address','category_id','track_code','withdrawn_at','withdrawn_by'];
@@ -48,11 +48,12 @@ function masterOfflinePriority(op){
 }
 function masterConflictActionHtml(op){if(!op?.conflict)return '';return `<div class="sync-conflict-actions"><button class="mini" onclick="resolveMasterConflict('${op.id}','local')">اعتماد تعديلي</button><button class="mini" onclick="resolveMasterConflict('${op.id}','server')">اعتماد نسخة الخادم</button></div>`}
 
-function queueMasterUpsert(entity,row,{baseUpdatedAt=undefined,guardianProvided=undefined,guardianId=undefined}={}){
+function queueMasterUpsert(entity,row,{baseUpdatedAt=undefined,guardianProvided=undefined,guardianId=undefined,enrollmentPrograms=undefined}={}){
   let id=row?.id||offlineUuid(),existing=masterPendingUpsert(entity,id),base=existing?.baseUpdatedAt;
   if(base===undefined)base=baseUpdatedAt!==undefined?baseUpdatedAt:masterServerStamp(masterFind(entity,id));
   let payload=masterPayload(entity,{...row,id}),gp=guardianProvided===undefined?!!existing?.guardianProvided:!!guardianProvided,gi=guardianProvided===undefined?(existing?.guardianId??null):(guardianId||null);
-  return enqueueOffline({type:'master_upsert',entity,entityId:id,key:masterQueueKey(entity,id),dedupeKey:masterQueueKey(entity,id),payload,baseUpdatedAt:base||null,guardianProvided:gp,guardianId:gi,forceLocal:false,conflict:null})
+  const programs=enrollmentPrograms===undefined?existing?.enrollmentPrograms:enrollmentPrograms;
+  return enqueueOffline({type:'master_upsert',entity,entityId:id,key:masterQueueKey(entity,id),dedupeKey:masterQueueKey(entity,id),payload,baseUpdatedAt:base||null,guardianProvided:gp,guardianId:gi,...(Array.isArray(programs)?{enrollmentPrograms:programs}:{}),forceLocal:false,conflict:null})
 }
 function queueMasterDelete(entity,row,{baseUpdatedAt=undefined}={}){
   if(!row?.id)return null;let id=row.id,base=baseUpdatedAt!==undefined?baseUpdatedAt:masterServerStamp(row);
@@ -60,11 +61,11 @@ function queueMasterDelete(entity,row,{baseUpdatedAt=undefined}={}){
 }
 function masterKickSync(){updateSyncBadge();if(navigator.onLine)setTimeout(()=>syncOfflineQueue({refreshAfter:false}),30)}
 
-async function saveMasterLocal(entity,id,obj,{guardianProvided=undefined,guardianId=undefined}={}){
+async function saveMasterLocal(entity,id,obj,{guardianProvided=undefined,guardianId=undefined,enrollmentPrograms=undefined}={}){
   let old=id?masterFind(entity,id):null,stableId=id||offlineUuid(),base=masterServerStamp(old),created=old?.created_at||new Date().toISOString();
   let row=masterDecorateLocal(entity,{...(old||{}),...obj,id:stableId,created_at:created,updated_at:old?.updated_at||created},{baseUpdatedAt:base});
   if(entity==='student'&&guardianProvided!==undefined){row._guardian_id=guardianId||null;let g=(state.guardianAccounts||[]).find(x=>x.id===guardianId);row.guardian_email=g?.email||null;if(g?.phone)row.guardian_phone=g.phone}
-  masterPutLocal(entity,row);queueMasterUpsert(entity,row,{baseUpdatedAt:base,guardianProvided,guardianId});cacheSnapshot();masterKickSync();return row
+  masterPutLocal(entity,row);queueMasterUpsert(entity,row,{baseUpdatedAt:base,guardianProvided,guardianId,enrollmentPrograms});cacheSnapshot();masterKickSync();return row
 }
 async function patchStudentsOfflineFirst(ids,patch){let changed=[];for(let id of ids||[]){let old=masterFind('student',id);if(!old)continue;changed.push(await saveMasterLocal('student',id,{...patch}))}cacheSnapshot();return changed}
 
@@ -118,7 +119,12 @@ async function applyMasterOfflineOperation(op){
   if(op.type==='master_upsert'){
     await masterCheckConflict(op);
     let payload={id:op.entityId,...cloneJson(op.payload||{})};
-    let r=await db.from(c.table).upsert(payload,{onConflict:'id'}).select('*').single();if(r.error)throw r.error;let data=r.data;
+    let data;
+    if(op.entity==='student'&&Array.isArray(op.enrollmentPrograms)){
+      const args=window.HalaqatiScopeEnrollment.enrollmentArgs(op.entityId,payload,op.enrollmentPrograms);
+      const r=await db.rpc('rc_enroll_student_v12',args);if(r.error)throw r.error;if(r.data?.ok!==true||r.data?.student?.id!==op.entityId)throw Error('لم يؤكد الخادم تسجيل الطالب');data=r.data.student;
+      if(payload.primary_teacher_id){const rr=await db.from('students').update({primary_teacher_id:payload.primary_teacher_id}).eq('id',op.entityId).select('*').single();if(rr.error)throw rr.error;data=rr.data;}
+    }else{const r=await db.from(c.table).upsert(payload,{onConflict:'id'}).select('*').single();if(r.error)throw r.error;data=r.data;}
     if(op.entity==='student'&&op.guardianProvided){let link=await db.rpc('set_student_primary_guardian',{p_student_id:op.entityId,p_guardian_id:op.guardianId||null});if(link.error)throw link.error;let rr=await db.from('students').select('*').eq('id',op.entityId).single();if(rr.error)throw rr.error;data=rr.data}
     masterMarkSynced(op.entity,data);masterRebaseDependentDelete(op.entity,op.entityId,data.updated_at);cacheSnapshot();return data
   }

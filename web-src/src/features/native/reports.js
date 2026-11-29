@@ -222,7 +222,7 @@
       :`<div class="nrp-two">${NX.field('من',{type:'date',value:state.reportFrom,onchange:"state.reportFrom=this.value;state.reportLoadedKey='';render()"})}${NX.field('إلى',{type:'date',value:state.reportTo,onchange:"state.reportTo=this.value;state.reportLoadedKey='';render()"})}</div>`;
     const b=reportBounds();
     const summary=mode==='day'?`اليوم المختار: ${h(b.from)}`:mode==='month'?`الشهر المختار: ${h(monthLabel(String(b.from).slice(0,7)))}`:`الفترة: ${h(b.from)} ← ${h(b.to)}`;
-    const halaqas=(state.halaqas||[]).filter(x=>x.active!==false);
+    const validIds=new Set(window.HalaqatiScopeEnrollment.reportScopeIds(typeof rc27Scope==='function'?rc27Scope():{hs:state.halaqas||[]},'all'));const halaqas=(state.halaqas||[]).filter(x=>validIds.has(x.id));if(state.reportHalaqa!=='all'&&!validIds.has(state.reportHalaqa)){state.reportHalaqa='all';state.reportLoadedKey='';state.reportData=null;}
     const hal=NX.select('الحلقة',[{value:'all',label:prog?'جميع البرامج':'جميع الحلقات'},...halaqas.map(x=>({value:x.id,label:x.name||'حلقة'}))],{value:state.reportHalaqa||'all',onchange:"state.reportHalaqa=this.value;state.reportLoadedKey='';render()"});
     const msg=state.reportError?NX.notice(h(state.reportError),/^تعذر/.test(state.reportError)&&!ready()?'error':'warning')
       :ready()?NX.notice(`تم تجهيز البيانات: ${statsRows().length} طالب · ${(state.reportData?.sessions||[]).length} لقاء`,'success'):'';

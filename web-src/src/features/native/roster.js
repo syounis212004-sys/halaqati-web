@@ -37,6 +37,12 @@
   const actLabel=t=>({tathbit:'تثبيت',new_hifz:'حفظ',review_near:'مراجعة قريبة',review_far:'تثبيت',sard:'سرد',tilawah:'تلاوة',test:'اختبار'})[t]||t||'';
   const evalLabel=v=>({excellent:'ممتاز',very_good:'جيد جدًا',good:'جيد',repeat:'يحتاج إعادة'})[v]||'غير مقيّم';
   const canonType=t=>t==='tathbit'?'review_far':t;
+  const matchesSession=(sessionType,activity)=>({
+    sard:['sard'],tasmee:['new_hifz','review_near','review_far','tathbit'],
+    review:['review_near','review_far','tathbit'],test:['test'],tilawah:['tilawah'],tajweed:['tilawah']
+  }[sessionType]||[]).includes(activity);
+  const allowedDutyKeys=type=>({sard:['sard'],tasmee:['hifz','review','tathbit'],review:['review','tathbit']}[type]||[]);
+  const v2Assessment=r=>Number(r?.selection_data?.tilawah_assessment?.version)===2;
 
   // ---------------------------------------------------------------- module state
   const R=NS.R={sid:null,expanded:null,filter:'all',track:'all',sort:'priority',rank:null,rankKey:'',rosterFor:null,loading:false,refreshing:false,message:null,msgKind:'warning',msgTimer:0,planCache:new Map(),planWait:new Set(),rec:null,pick:null,att:null,note:null,act:null,epoch:0};
@@ -100,8 +106,10 @@
   const priority=s=>({UNMARKED:0,PRESENT:1,LATE:1,NOT_RECITED:2,RECITED:3,EXCUSED:4,ABSENT:5})[s];
 
   function studentsOf(se){
-    const rows=(typeof activeStudents==='function'?activeStudents():state.students||[]).filter(x=>x.halaqa_id===se.halaqa_id);
-    return rows;
+    const rows=typeof activeStudents==='function'?activeStudents():state.students||[];
+    const scoped=window.HalaqatiRosterMembership;
+    if(!scoped)return rows.filter(x=>x.halaqa_id===se.halaqa_id);
+    return scoped.studentsForSessionScope(rows,window.RC27?.memberships||[],se.halaqa_id);
   }
   function queueInfo(se){
     const out={queued:new Set(),blocked:new Set(),total:0};
@@ -153,7 +161,7 @@
     return `${kind}: ${range}`;
   }
   const actKeyForType=(t,st)=>{
-    if(t==='tilawah')return null;
+    if(['tilawah','test'].includes(t))return null;
     if(t==='sard')return 'sard';
     if(t==='tathbit'||(t==='review_far'&&isTathbit(st)))return 'tathbit';
     if(['review_near','review_far','review'].includes(t))return 'review';
@@ -163,8 +171,8 @@
   function snapshotFor(sid,type,date,planId){
     const st=studentOf(sid),key=actKeyForType(type,st);if(!key)return null;
     const list=planSnapshots(sid,date);
-    if(planId){const p=list.find(x=>sid_(x.plan.id)===sid_(planId));if(p)return {plan:p.plan,act:p.acts.find(a=>a.key===key)||null,key}}
-    const pick=list.find(x=>x.acts.some(a=>a.key===key&&a.scheduledToday))||list.find(x=>x.acts.some(a=>a.key===key))||list[0];
+    if(planId){const p=list.find(x=>sid_(x.plan.id)===sid_(planId));if(p&&p.acts.some(a=>a.key===key))return {plan:p.plan,act:p.acts.find(a=>a.key===key),key}}
+    const pick=list.find(x=>x.acts.some(a=>a.key===key&&a.scheduledToday))||list.find(x=>x.acts.some(a=>a.key===key));
     return pick?{plan:pick.plan,act:pick.acts.find(a=>a.key===key)||null,key}:null;
   }
   function rangeFromAssignment(a){
@@ -236,6 +244,7 @@
       if(se.status==='closed')items.push({label:'تعديل الجلسة',icon:'Edit',onclick:()=>NS.reopen()});
       else items.push({label:'رفع الجلسة',icon:'CloudUpload',onclick:()=>NS.upload()});
       items.push({label:'تعديل بيانات الجلسة',icon:'EditNote',onclick:()=>editSessionData(se.id)});
+      if(lesson&&se.status==='open')items.push({label:'تقييم تربوي جماعي',icon:'EmojiEvents',onclick:()=>NS.openEducationBulk()});
       if(lesson&&['weekly','biweekly'].includes(sessionActivityData(se).recurrence)&&typeof duplicateActivitySession==='function')items.push({label:'نسخ للموعد القادم',icon:'ContentCopy',onclick:()=>duplicateActivitySession(se.id)});
       items.push({label:'حذف الجلسة نهائياً',icon:'DeleteForever',danger:true,onclick:()=>NS.remove()});
     }
@@ -302,7 +311,7 @@
     const sid=st.id,lesson=isLesson(se),stt=studentState(se,st),recs=recsOf(sid),note=noteOf(sid),status=attOf(sid)?.status||'';
     const blocked=q.blocked.has(sid_(sid)),queued=q.queued.has(sid_(sid)),syncLabel=blocked?'خطأ مزامنة':queued?'بانتظار المزامنة':'';
     const open=R.expanded===sid,closed=se.status==='closed';
-    const latest=recs.at(-1);
+    const latest=recs.filter(r=>matchesSession(se.session_type,r.activity_type)).at(-1);
     const sub=[lesson&&stt==='RECITED'?'تم تسجيل المشاركة':statusLabel(stt,recs.length),behLabel(note?.behavior||'normal'),syncLabel].filter(Boolean).join(' · ');
     const quick=closed?'':`<div class="nr-quick" onclick="event.stopPropagation()">
         <button type="button" class="nr-qb ${status==='present'||status==='late'?'on-ok':''}" title="حاضر" aria-label="حاضر" onclick="NSR.setAtt('${h(sid)}','present')">${ic('CheckCircle',22)}</button>
@@ -346,8 +355,9 @@
         const meta=r.activity_type==='tilawah'&&ta?`${plain(r.pages_count)} ص · ${evalLabel(r.evaluation)} · لحن جلي ${ta.lahn_jali||0} · لحن خفي ${ta.lahn_khafi||0} · نتيجة ${plain(ta.overall_score!=null?ta.overall_score:safety)}%`:
           `${plain(r.pages_count)} ص · ${evalLabel(r.evaluation)} · ${r.mistakes||0} خطأ · ${r.prompts||0} تلقين · سلامة ${plain(safety)}%`;
         return `<div class="nr-rec">${ic('MenuBook',19)}<div class="nr-rec-t"><b>${h(actLabel(r.activity_type))} · ${h(recRangeText(r))}</b><span>${h(meta)}</span></div>
-          ${closed?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>
-          <button type="button" class="nx-iconbtn nr-del" title="حذف التسميع" aria-label="حذف التسميع" onclick="NSR.delRec('${h(sid)}','${h(r.id)}')">${ic('DeleteOutline',22)}</button>`}
+          ${v2Assessment(r)?`<button type="button" class="nx-iconbtn" title="تفاصيل التلاوة V2" aria-label="تفاصيل التلاوة V2" onclick="NSR.viewTilawahV2('${h(sid)}','${h(r.id)}')">${ic('Info',22)}</button>`:''}
+          ${closed?'':`<button type="button" class="nx-iconbtn" title="تعديل التسميع" aria-label="تعديل التسميع" onclick="NSR.recite('${h(sid)}','${h(r.activity_type)}',null,'${h(r.id)}')">${ic('Edit',22)}</button>`}
+          ${closed?'':`<button type="button" class="nx-iconbtn nr-del" title="حذف التسميع" aria-label="حذف التسميع" onclick="NSR.delRec('${h(sid)}','${h(r.id)}')">${ic('DeleteOutline',22)}</button>`}
         </div>`;
       }).join('');
     }else{
@@ -357,11 +367,12 @@
     let quickActs='';
     if(!lesson){
       const keys=new Set(planSnapshots(sid,se.session_date).flatMap(s=>s.acts.map(a=>a.key)));
-      const acts=prog?[['tilawah','تلاوة'],['test','اختبار']]:isTathbit(st)?[['tathbit','تثبيت']]:[['new_hifz','حفظ'],['review_near','مراجعة'],...((!keys.size||keys.has('sard'))?[['sard','سرد']]:[])];
+      const acts=(prog?[['tilawah','تلاوة'],['test','اختبار']]:isTathbit(st)?[['tathbit','تثبيت'],['sard','سرد'],['test','اختبار']]:[['new_hifz','حفظ'],['review_near','مراجعة'],['sard','سرد'],['test','اختبار']]).filter(([k])=>matchesSession(se.session_type,k));
       quickActs=`<div class="nr-acts" style="--n:${Math.min(4,acts.length)}">${acts.map(([k,l])=>`<button type="button" class="nx-btn nx-outlined nr-act" ${closed?'disabled':''} onclick="NSR.recite('${h(sid)}','${k}')"><span>${l}</span></button>`).join('')}</div>`;
     }
     const bottom=`<div class="nr-actions2">
         ${lesson?NX.btn(note&&hasActivity(note)?'تعديل المشاركة':'تسجيل المشاركة',{kind:'outlined',icon:'EmojiEvents',disabled:closed,onclick:`NSR.openActivity('${h(sid)}')`}):NX.btn('لم يُسمّع',{kind:'outlined',icon:'VoiceOverOff',disabled:closed||['absent','excused'].includes(status)||stt==='RECITED',onclick:`NSR.notRecited('${h(sid)}')`})}
+        ${lesson?NX.btn('التقييم التربوي 1–5',{kind:'outlined',icon:'EmojiEvents',disabled:closed||!canManage()||!window.HalaqatiEducation?.educationEligible(status),onclick:`NSR.openEducation('${h(sid)}')`}):''}
         ${NX.btn('ملاحظة',{kind:'tonal',icon:'EditNote',disabled:closed,onclick:`NSR.openNote('${h(sid)}')`})}
       </div>`;
     return `<div class="nr-detail"><div class="nr-col-a">${menus}${plan}</div><div class="nr-col-b">${recRows}${quickActs}${bottom}</div></div>`;
@@ -373,7 +384,9 @@
       <button type="button" class="nr-sugg" onclick="NSR.recite('${h(sid)}','${type}','${h(planId)}')">${ic('Mic',17)}<span>${action}</span></button></div>`;
   }
   function planCardHtml(sid,se,snaps){
-    const all=snaps.flatMap(s=>s.acts.map(a=>({plan:s.plan,a})));
+    const allowed=allowedDutyKeys(se.session_type);
+    if(!allowed.length)return '';
+    const all=snaps.flatMap(s=>s.acts.filter(a=>allowed.includes(a.key)).map(a=>({plan:s.plan,a})));
     const pick=(k)=>all.find(x=>x.a.key===k&&x.a.scheduledToday);
     const hifz=pick('hifz'),sard=pick('sard'),review=pick('review'),tath=pick('tathbit'),hasTathPlan=all.some(x=>x.a.key==='tathbit');
     const anyScheduled=[hifz,tath,sard,review].filter(Boolean);
@@ -382,7 +395,7 @@
       const t=tath.a;
       body+=dutyRow('مقرر التثبيت اليوم',t.assignment?assignmentText(t.assignment):t.needsStart?'التثبيت مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة.':'التثبيت مقرر اليوم؛ اختر النطاق المطلوب.','MenuBook',t.needsStart?'تحديد بداية التثبيت':'تسميع التثبيت',sid,'tathbit',tath.plan.id);
     }
-    if(!hifz&&!tath){
+    if(!hifz&&!tath&&allowed.includes('hifz')){
       const nextA=all.find(x=>x.a.key===(hasTathPlan?'tathbit':'hifz'))?.a.nextDuty;
       body+=`<div class="nr-duty nr-duty-none"><div class="nr-duty-h">${ic('EventBusy',20)}<div><b>${hasTathPlan?'لا يوجد تثبيت مقرر اليوم':'لا يوجد حفظ مقرر اليوم'}</b><small class="nr-wrap2">${h(nextA?`غدًا/القادم ${String(nextA.date).slice(0,10)}: ${assignmentText(nextA.assignment)}`:'سيظهر الحفظ في يومه المعتمد ضمن الخطة الذكية.')}</small></div></div></div>`;
     }else if(hifz){
@@ -409,7 +422,7 @@
       const x=all.find(y=>y.a.key===k&&!y.a.scheduledToday&&y.a.extraAssignment);
       if(x)body+=dutyRow(`ورد إضافي اليوم — ${h(x.a.label||'')}`,assignmentText(x.a.extraAssignment),'Add','سمّع الآن',sid,k==='hifz'?'new_hifz':k==='review'?'review_near':k,x.plan.id);
     }
-    if(!anyScheduled.length&&!hifz)body+=`<p class="nr-hint">لا توجد أنشطة أخرى مجدولة لهذا اليوم.</p>`;
+    if(!anyScheduled.length&&!hifz)body+=`<p class="nr-hint">${se.session_type==='sard'?'لا يوجد سرد مقرر اليوم':'لا توجد أنشطة أخرى مجدولة لهذا اليوم.'}</p>`;
     return `<section class="nr-plan"><header>${ic('AutoAwesome',20)}<div><small>المقرر الذكي اليوم</small><span>${h(se.session_date)}</span></div></header>${body}</section>`;
   }
 
@@ -592,10 +605,11 @@
     return {session_id:seId,student_id:sid,activity_type:d.activity_type,input_method:d.input_method||'ayahs',start_surah:d.start_surah||null,start_ayah:d.start_ayah||null,end_surah:d.end_surah||null,end_ayah:d.end_ayah||null,start_page:d.start_page||null,end_page:d.end_page||null,pages_count:Number(d.pages_count)||0,ayahs_count:Number(d.ayahs_count)||0,surahs_count:Number(d.surahs_count)||0,mistakes:Number(d.mistakes)||0,prompts:Number(d.prompts)||0,teacher_note:d.teacher_note||null,selected_surahs:arr(d.selected_surahs),selection_data:Object.assign({mode:d.input_method||'ayahs',selected_juz:[],start_global:null,end_global:null,qcf_line_keys:[]},sd),created_by:d.created_by||uid()};
   }
   /** mirrors the row->data mapping + decorations of the legacy submit handler */
-  function finishRow(se,sid,data,dbId){
+  function finishRow(se,sid,data,dbId,preserveExisting=false){
     const sd=data.selection_data||{};
+    if(preserveExisting&&v2Assessment(data)&&dbId)return {dbId,data:window.rc27AfterDecorate?window.rc27AfterDecorate(data):data,preserveExistingV2:true};
     const fake={dataset:{dbId:dbId||'',tilawah:JSON.stringify(sd.tilawah_assessment||null)}};
-    if(!sd.smart_plan_id&&typeof window.halaqatiResolveSmartPlanForRecitation==='function'){
+    if(!isProgramSession(se)&&!sd.smart_plan_id&&typeof window.halaqatiResolveSmartPlanForRecitation==='function'){
       try{const p=window.halaqatiResolveSmartPlanForRecitation({studentId:sid,sessionId:se.id,activityType:data.activity_type,startPage:data.start_page,endPage:data.end_page});if(p){sd.smart_plan_id=p.id;sd.smart_plan_type=p.plan_type}}catch(_e){}
     }
     if(sd.smart_plan_id&&!sd.smart_plan_date)sd.smart_plan_date=se.session_date||null;
@@ -611,7 +625,7 @@
     return {sessionId:se.id,studentId:sid,attendance,note,rows,existingRecIds:recsOf(sid).map(r=>r.id)};
   }
   function otherRows(se,sid,exceptId){
-    return recsOf(sid).filter(r=>sid_(r.id)!==sid_(exceptId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id));
+    return recsOf(sid).filter(r=>sid_(r.id)!==sid_(exceptId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id,true));
   }
   function commitReport(se,payload){
     if(state.demo){toast('تم حفظ التقرير التجريبي');return false}
@@ -626,6 +640,76 @@
       try{commitReport(se,buildPayload(se,sid,otherRows(se,sid,rid)))}catch(e){return setMessage(e.message||'تعذر حذف التسميع؛ تمت استعادته','warning')}
       refreshCard(sid);setMessage('تم حذف التسميع وإعادة حساب الخطة','success');
     },{danger:true});
+  };
+
+  // Education ratings are independent of quiz, Quran points and legacy daily notes.
+  const educationContextOk=ctx=>R.education===ctx&&uid()===ctx.account&&curSession()?.id===ctx.session;
+  const educationOnline=()=>!!uid()&&!state.demo&&state.networkVerified&&navigator.onLine;
+  const educationAllowed=()=>!!uid()&&!state.demo&&canManage();
+  function queueEducation(ctx,sid,key,score,onlyUnrated=false){
+    const E=window.HalaqatiEducation;if(!educationAllowed()||!educationContextOk(ctx))throw new Error('تغير الحساب أو الجلسة');
+    const op=E.educationOperation(ctx.account,ctx.session,sid,key,score,onlyUnrated);
+    const existing=readOfflineQueue().find(x=>x.dedupeKey===op.dedupeKey);
+    if(onlyUnrated&&existing)return;
+    if(!prepareSessionForOfflineWork(ctx.session))throw new Error('الجلسة غير متاحة محليًا');
+    // Check durable local storage before acknowledging; the existing outbox also mirrors to IndexedDB.
+    const storageKey=queueKey();if(!storageKey)throw new Error('الحساب غير محدد');
+    localStorage.setItem(storageKey,JSON.stringify(readOfflineQueue()));
+    const saved=enqueueOffline(op);
+    const persisted=JSON.parse(localStorage.getItem(storageKey)||'[]');
+    if(!persisted.some(x=>x.id===saved.id&&x.revision===saved.revision))throw new Error('لم يتأكد حفظ التقييم على الجهاز؛ لا تغلق الصفحة وأعد المحاولة');
+    syncSoon();
+  }
+  NS.openEducation=async function(sid){
+    const se=curSession(),E=window.HalaqatiEducation;
+    if(!E||!se||!isLesson(se)||!studentOf(sid)||!canManage())return;
+    if(!educationAllowed()||!rosterOk(se.id))return;
+    if(!E.educationEligible(attOf(sid)?.status))return toast('سجل حضور الطالب أولًا');
+    const ctx={account:uid(),session:se.id,sid,scores:{},busy:false};R.education=ctx;
+    try{if(educationOnline()&&!isLocalSessionId(se.id)){ctx.scores=await E.loadEducationRatings(db,se.id,sid);ctx.loaded=true}}catch(e){if(educationContextOk(ctx))toast('تعذر تحميل الدرجات السابقة؛ يمكن حفظ تقييم جديد محليًا')}
+    if(educationContextOk(ctx)){ctx.scores=E.pendingEducationScores(readOfflineQueue(),ctx.account,ctx.session,sid,ctx.scores);NS.drawEducation()}
+  };
+  NS.drawEducation=function(){
+    const ctx=R.education,E=window.HalaqatiEducation;if(!ctx||!educationContextOk(ctx))return;
+    const metrics=[['general','التقييم العام'],...E.EDUCATION_DETAILS];
+    const body=NX.notice('التقييم من 1 إلى 5. تُحفظ الدرجة عند الضغط على حفظ وتُرسل عبر المزامنة. عند غياب الاتصال قد لا تتوفر الدرجات السابقة.','info')+metrics.map(([key,label])=>{
+      const current=ctx.scores[key],value=current??3;
+      return `<div class="nr-rec"><div class="nr-rec-t"><label for="nrEdu-${key}"><b>${h(label)}</b></label><span id="nrEduLabel-${key}" aria-live="polite">${h(current==null?'غير مقيّم':`${current}/5 · ${E.educationScoreLabel(current)}`)}</span><input id="nrEdu-${key}" type="range" min="1" max="5" step="1" value="${value}" aria-label="${h(label)}" oninput="NSR.previewEducation('${key}',this.value)" style="width:100%;accent-color:var(--primary,currentColor)"></div>${NX.btn('حفظ',{kind:'outlined',onclick:`NSR.saveEducation('${key}')`})}</div>`;
+    }).join('');
+    redraw('nrEduDlg',()=>NX.dialog('nrEduDlg',`تقييم ${h(studentOf(ctx.sid)?.full_name)}`,body,{cls:'nr-dlg-mid',footer:NX.btn('إغلاق',{kind:'text',onclick:"NX.closeDialog('nrEduDlg')"})}));
+  };
+  NS.previewEducation=(key,value)=>{const E=window.HalaqatiEducation,n=Number(value),el=$id('nrEduLabel-'+key);if(el&&E.validEducationScore(key,n))el.textContent=`${n}/5 · ${E.educationScoreLabel(n)}`};
+  NS.saveEducation=async function(key){
+    const ctx=R.education,E=window.HalaqatiEducation,se=curSession();
+    if(!ctx||ctx.busy||!educationContextOk(ctx)||!$id('nrEduDlg')?.open||!educationAllowed()||!isLesson(se)||se.status!=='open'||!E.educationEligible(attOf(ctx.sid)?.status))return toast('تعذر الحفظ: تحقق من الجلسة والحضور والاتصال');
+    const score=Number($id('nrEdu-'+key)?.value);if(!E.validEducationScore(key,score))return;
+    ctx.busy=true;
+    try{queueEducation(ctx,ctx.sid,key,score);const actual=score;if(!educationContextOk(ctx))return;ctx.scores[key]=actual;
+      const label=$id('nrEduLabel-'+key),slider=$id('nrEdu-'+key);if(label)label.textContent=`${actual}/5 · ${E.educationScoreLabel(actual)}`;if(slider)slider.value=String(actual);snack('تم حفظ التقييم محليًا؛ بانتظار المزامنة');
+    }catch(e){if(educationContextOk(ctx))toast(e.message||'لم يتم حفظ التقييم؛ أعد المحاولة')}finally{ctx.busy=false}
+  };
+
+  NS.openEducationBulk=function(){
+    const se=curSession(),E=window.HalaqatiEducation;
+    if(!E||!se||!isLesson(se)||se.status!=='open'||!canManage()||!rosterOk(se.id))return;
+    if(!educationAllowed())return;
+    const ids=studentsOf(se).filter(st=>E.educationEligible(attOf(st.id)?.status)).map(st=>st.id);
+    if(!ids.length)return toast('لا يوجد طلاب حاضرون أو متأخرون للتقييم');
+    const ctx={account:uid(),session:se.id,ids,busy:false};R.education=ctx;
+    const body=NX.notice(`سيُطبّق التقييم العام على غير المقيّمين فقط من ${ids.length} طالب حاضر أو متأخر، ولن يستبدل أي تقييم محفوظ.`, 'info')+`<label for="nrEduBulk"><b>التقييم العام</b></label><input id="nrEduBulk" type="range" min="1" max="5" step="1" value="3" aria-label="التقييم العام الجماعي" oninput="document.getElementById('nrEduBulkLabel').textContent=this.value+'/5'" style="width:100%"><p id="nrEduBulkLabel" aria-live="polite">3/5</p>`;
+    NX.dialog('nrEduBulkDlg','تقييم جماعي',body,{cls:'nr-dlg-mid',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('nrEduBulkDlg')"})}${NX.btn('تأكيد التقييم الجماعي',{onclick:'NSR.saveEducationBulk()'})}`});
+  };
+  NS.saveEducationBulk=async function(){
+    const ctx=R.education,E=window.HalaqatiEducation,se=curSession();
+    if(!ctx?.ids||ctx.busy||!educationContextOk(ctx)||!$id('nrEduBulkDlg')?.open||!educationAllowed()||se.status!=='open'||!isLesson(se))return;
+    const score=Number($id('nrEduBulk')?.value);if(!E.validEducationScore('general',score))return;
+    ctx.busy=true;let confirmed=0,failed=0;
+    try{for(const sid of ctx.ids){
+      if(!educationContextOk(ctx)||!$id('nrEduBulkDlg')?.open||!educationAllowed()||curSession()?.status!=='open')break;
+      if(!E.educationEligible(attOf(sid)?.status)){failed++;continue}
+      try{queueEducation(ctx,sid,'general',score,true);confirmed++}catch(e){failed++}
+    }}finally{ctx.busy=false}
+    if(educationContextOk(ctx)){NX.closeDialog('nrEduBulkDlg');toast(`تم تجهيز ${confirmed} تقييمًا للمزامنة (لن يستبدل الخادم الدرجات السابقة)، وتعذر تجهيز ${ctx.ids.length-confirmed}.`)}
   };
 
   // ---- activity (lesson) participation
@@ -663,26 +747,12 @@
   };
   NS.closeConfirm=function(){
     const se=curSession();if(!se)return;const c=listCtx(se),sm=c.summary;
-    const text=sm.unmarked>0?`يوجد طلاب لم يُرصدوا: ${sm.unmarked}. عند الإغلاق يُسجَّل غير المرصود غائبًا، ويُعتمد الحاضر بلا تسميع «لم يُسمّع».`:'اكتمل رصد جميع الطلاب. راجع الملخص ثم أغلق الجلسة عندما تكون جاهزًا.';
+    const text=sm.unmarked>0?`عدد الطلاب الذين لم يُرصد حضورهم: ${sm.unmarked}. ستبقى حالتهم غير مرصودة.`:'راجع الملخص ثم أغلق شاشة الجلسة عندما تكون جاهزًا.';
     const up=canManage()&&se.status==='open'?NX.btn('رفع الجلسة',{kind:'tonal',icon:'CloudUpload',onclick:"NX.closeDialog('nrSumDlg');NSR.upload()"}):'';
-    NX.dialog('nrSumDlg','ملخص الجلسة قبل الإغلاق',`<p class="nx-confirm-text">${h(text)}</p>${strip(sm,c.lesson)}`,{cls:'nr-dlg-mid',footer:`${NX.btn(sm.unmarked>0?'العودة للرصد':'متابعة الجلسة',{kind:'text',onclick:"NX.closeDialog('nrSumDlg')"})}${up}${NX.btn(sm.unmarked>0?'إغلاق على أي حال':'إغلاق الجلسة',{onclick:`NSR.finish(${sm.unmarked===0})`})}`});
+    NX.dialog('nrSumDlg','الخروج من الجلسة',`<p class="nx-confirm-text">${h(text)}</p>${strip(sm,c.lesson)}`,{cls:'nr-dlg-mid',footer:`${NX.btn('متابعة الرصد',{kind:'text',onclick:"NX.closeDialog('nrSumDlg')"})}${up}${NX.btn('خروج',{onclick:'NSR.finish()'})}`});
   };
-  /** RC40 smart close: a present student with no recitation is recorded «لم يُسمّع»; an unmarked student is recorded absent. */
-  function smartCloseApply(se){
-    const c=listCtx(se);let nr=0,ab=0;
-    c.all.forEach(st=>{
-      const state0=c.states.get(st.id);
-      try{
-        if((state0==='PRESENT'||state0==='LATE')&&!c.lesson){saveNoteLocal(st.id,se.id,{participation:NOT_RECITED});nr++}
-        else if(state0==='UNMARKED'){localAttendanceSave(st.id,se.id,'absent',{excuse_reason:null,arrival_minutes_late:0});ab++}
-      }catch(_e){}
-    });
-    if(nr||ab){try{syncSoon()}catch(_e){}try{setMessage(`إغلاق ذكي: ${nr} «لم يُسمّع» · ${ab} غائب`,'success')}catch(_e){}}
-  }
-  NS.finish=function(celebrate){
+  NS.finish=function(){
     NX.closeDialog('nrSumDlg');
-    try{const se=curSession();if(se&&se.status==='open'&&canManage())smartCloseApply(se)}catch(_e){}
-    if(celebrate){try{window.RC27Motion?.celebrate()}catch(_e){}}
     closeSessionRoster();
   };
 
@@ -692,14 +762,28 @@
   const RATINGS=[['makharij','المخارج والصفات'],['tajweed','أحكام التجويد'],['waqf_ibtida','الوقف والابتداء'],['fluency','الطلاقة والترتيل']];
 
   function defaultType(se,st){
+    const explicit=({sard:'sard',test:'test',tajweed:'tilawah',tilawah:'tilawah'})[se.session_type];
+    if(explicit)return explicit;
     if(isTathbit(st))return 'review_far';
-    return ({sard:'sard',review:'review_near',test:'test',tajweed:'tilawah',tilawah:'tilawah'})[se.session_type]||'new_hifz';
+    return se.session_type==='review'?'review_near':'new_hifz';
   }
   function rangeFromRecord(r){
     const sd=r.selection_data||{},keys=arr(sd.qcf_line_keys);
     const pages=keys.length?new Set(keys).size/15:Number(r.pages_count)||0;
     return {mode:sd.mode||r.input_method||'ayahs',startSurah:r.start_surah||null,startAyah:r.start_ayah||null,endSurah:r.end_surah||null,endAyah:r.end_ayah||null,lineKeys:keys.slice(),pages,startPage:r.start_page||null,endPage:r.end_page||null,ayahs:Number(r.ayahs_count)||0,surahs:Number(r.surahs_count)||0,selectedSurahs:arr(r.selected_surahs),selectedJuz:arr(sd.selected_juz)};
   }
+  const TL_MARK_LABELS={word:'كلمة',letter:'حرف',harakah:'حركة',madd:'المدود',ghunnah:'الغنة',ikhfa_idgham:'الإخفاء والإدغام',qalqalah:'القلقلة',makharij:'المخارج والصفات',waqf:'الوقف والابتداء',tafkhim:'التفخيم والترقيق'};
+  NS.viewTilawahV2=function(sid,rid){
+    const se=curSession(),st=studentOf(sid),r=recsOf(sid).find(row=>sid_(row.id)===sid_(rid));
+    if(!se||!st||!v2Assessment(r)||!window.HalaqatiTilawahV2)return;
+    const a=r.selection_data.tilawah_assessment,s=window.HalaqatiTilawahV2.summarizeTilawahV2(a);
+    if(!s)return;
+    const value=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max?`${v}/${max}`:'غير مسجل';
+    const n=v=>Number.isSafeInteger(v)&&v>=0?String(v):'غير مسجل';
+    const rows=[['المخارج والصفات',value(a.makharij,5)],['أحكام التجويد',value(a.tajweed,5)],['الوقف والابتداء',value(a.waqf_ibtida,5)],['مراجعة الورد',a.ward_reviewed===true?'نعم':a.ward_reviewed===false?'لا':'غير مسجل'],['الالتزام بالتصحيح',value(a.correction_adherence,5)],['أخطاء الكلمات',n(a.jali_words)],['أخطاء الحروف',n(a.jali_letters)],['أخطاء الحركات',n(a.jali_harakat)]];
+    const body=NX.notice('عرض التقييم المحفوظ V2 دون إعادة حساب أو تعديل العلامات.','info')+`<div class="nr-eval"><b>النتيجة المحفوظة</b><b>${s.score==null?'—':h(s.score)+'%'}</b></div>${rows.map(([label,v])=>`<div class="nr-rec"><div class="nr-rec-t"><b>${h(label)}</b><span>${h(v)}</span></div></div>`).join('')}<h4>العلامات والتصحيحات (${s.marks.length})</h4>${s.marks.map(m=>`<div class="nr-rec"><div class="nr-rec-t"><b>${h(TL_MARK_LABELS[m.category]||m.category||'علامة')}</b><span>صفحة ${h(n(m.page))} · ${h(m.word_id||'')} · تكرار ${h(n(m.occurrences))} · ${m.correction_state==='corrected'?'تم التصحيح':m.correction_state==='open'?'بحاجة إلى تصحيح':'حالة غير معروفة'}</span>${m.note?`<span>${h(m.note)}</span>`:''}</div></div>`).join('')||'<p class="nr-hint">لا توجد علامات محفوظة.</p>'}`;
+    NX.dialog('nrTilawahV2Dlg',`تقييم التلاوة · ${h(st.full_name)}`,body,{cls:'nr-dlg-mid',footer:NX.btn('إغلاق',{kind:'text',onclick:"NX.closeDialog('nrTilawahV2Dlg')"})});
+  };
   /** opens RecitationDialog: sid, activity type, optional plan, optional existing recitation id */
   NS.recite=async function(sid,type,planId,existingId){
     const se=curSession()||sessionOf(state.sessionView);if(!se)return;
@@ -713,28 +797,42 @@
   async function openRecitation(sid,seId,type,planId,existingId){
     const se=sessionOf(seId),st=studentOf(sid);if(!se||!st)return;
     if(!rosterOk(seId)){try{await loadSessionRosterData(seId)}catch(_e){}}
-    await ensurePlans([sid]);
+    const program=isProgramSession(se);
+    if(!program)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
-    let t=canonType(existing?.activity_type||type||defaultType(se,st));
-    const snap=existing?null:snapshotFor(sid,t,se.session_date,planId);
-    const exSnap=existing?snapshotFor(sid,t,se.session_date,existing.selection_data?.smart_plan_id):null;
+    const t=canonType(existing?.activity_type||type||defaultType(se,st));
+    if(v2Assessment(existing)&&(!existing.selection_data?.tilawah_assessment?.revision||existing._offline||readOfflineQueue().some(op=>op.type==='report'&&op.payload?.rows?.some(row=>row.dbId===existing.id))))return toast('زامن التقييم المحفوظ أولًا قبل تعديله');
+    if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
+    if(program&&!['tilawah','test'].includes(t))return toast('جلسات البرامج تقبل التلاوة والاختبار فقط');
+    const snap=existing||program?null:snapshotFor(sid,t,se.session_date,planId);
+    const exSnap=existing&&!program?snapshotFor(sid,t,se.session_date,existing.selection_data?.smart_plan_id):null;
     const useSnap=snap||exSnap;
     const assign=existing?null:(useSnap?.act?(useSnap.act.scheduledToday?useSnap.act.assignment:null)||useSnap.act.assignment||useSnap.act.extraAssignment:null);
     const ta=existing?.selection_data?.tilawah_assessment||{};
     R.rec={sid,seId,existing,type:t,range:existing?rangeFromRecord(existing):rangeFromAssignment(assign),mistakes:existing?.mistakes&&t!=='tilawah'?existing.mistakes:0,prompts:existing?.prompts||0,note:existing?.teacher_note||'',saving:false,error:null,
-      planId:existing?.selection_data?.smart_plan_id||(t==='tilawah'?null:useSnap?.plan?.id)||null,planType:existing?.selection_data?.smart_plan_type||(t==='tilawah'?null:useSnap?.plan?.plan_type)||null,planDate:existing?.selection_data?.smart_plan_date||se.session_date,
+      planId:program?null:existing?.selection_data?.smart_plan_id||(t==='tilawah'?null:useSnap?.plan?.id)||null,planType:program?null:existing?.selection_data?.smart_plan_type||(t==='tilawah'?null:useSnap?.plan?.plan_type)||null,planDate:existing?.selection_data?.smart_plan_date||se.session_date,
       tl:{riwayah:ta.riwayah||'hafs',lahn_jali:Math.max(0,+ta.lahn_jali||0),lahn_khafi:Math.max(0,+ta.lahn_khafi||0),makharij:clamp(ta.makharij,5),tajweed:clamp(ta.tajweed,5),waqf_ibtida:clamp(ta.waqf_ibtida,5),fluency:clamp(ta.fluency,5),issues:new Set(arr(ta.issue_keys))}};
     if(existing&&t==='tilawah')R.rec.mistakes=0;
+    if(t==='tilawah'&&(!existing||v2Assessment(existing))){
+      const D=R.rec,A=D.tl;D.account=uid();D.v2=true;D.revision=offlineUuid();D.clientId=existing?.id||offlineUuid();D.original=existing?ta:null;
+      A.marks=cloneJson(arr(ta.marks));A.ward_reviewed=typeof ta.ward_reviewed==='boolean'?ta.ward_reviewed:null;A.correction_adherence=Number.isInteger(ta.correction_adherence)?ta.correction_adherence:null;
+      for(const [key,category] of [['jali_words','word'],['jali_letters','letter'],['jali_harakat','harakah']]){A['manual_'+key]=Math.max(0,Number(ta['manual_'+key]??(Number(ta[key]||0)-A.marks.filter(m=>m.category===category).reduce((n,m)=>n+(Number(m.occurrences)||0),0)))||0)}
+      A.issues=new Set(arr(ta.manual_issue_keys??ta.issue_keys));A.previous_lookup_status=ta.previous_lookup_status||'unavailable';A.previous_issue_keys=arr(ta.previous_issue_keys);A.previous_marks=arr(ta.previous_marks);A.previous_record_id=ta.previous_record_id||null;A.followed_refs=arr(ta.followed_refs);D.previousAck=!!existing;
+      if(!existing){drawRec();await loadPreviousTilawah(D);if(R.rec!==D||uid()!==D.account)return;}
+    }
     drawRec();
   }
   const clamp=(v,d)=>{v=Number(v);return v>=1&&v<=5?Math.round(v):d};
   const tlScore=a=>Math.round(Math.max(0,Math.min(100,((a.makharij+a.tajweed+a.waqf_ibtida+a.fluency)/20)*100-a.lahn_jali*8-a.lahn_khafi*3))*10)/10;
+  async function loadPreviousTilawah(D){const A=D.tl;D.previousLoading=true;partialRec();try{if(!state.networkVerified||!navigator.onLine||isLocalSessionId(D.seId))throw Error('offline');const r=await db.rpc('rc_tilawah_previous_v2',{p_session_id:D.seId,p_student_ids:[D.sid]});if(r.error)throw r.error;const row=arr(r.data).find(x=>x.student_id===D.sid);if(!row)throw Error('not authorized');if(R.rec!==D||uid()!==D.account)return;A.previous_record_id=row.record_id||null;A.previous_marks=arr(row.assessment?.marks);A.previous_issue_keys=arr(row.assessment?.issue_keys);A.previous_lookup_status='available';}catch(e){A.previous_lookup_status='unavailable';}finally{D.previousLoading=false;}}
+  const v2Ready=D=>!D.v2||(!D.previousLoading&&(D.tl.previous_lookup_status==='available'||D.previousAck)&&typeof D.tl.ward_reviewed==='boolean'&&(!D.tl.previous_issue_keys.length||Number.isInteger(D.tl.correction_adherence)));
+  function v2Payload(D,preview=false){const A=D.tl;return window.HalaqatiTilawahV2.makeTilawahV2({...A,ward_reviewed:preview?A.ward_reviewed===true:A.ward_reviewed,manual_issue_keys:[...A.issues],correction_adherence:A.previous_issue_keys.length?A.correction_adherence:null},D.original,D.revision)}
   const tlEval=s=>s>=90?'excellent':s>=80?'very_good':s>=70?'good':'repeat';
   // pages that went over the circle's per-page limit while marking on the mushaf (saved so the server grades the same way)
   const overLimitPagesOf=D=>D?.mushaf?D.mushaf.overLimitPages().map(o=>o.page):(Array.isArray(D?.existing?.selection_data?.over_limit_pages)?D.existing.selection_data.over_limit_pages:[]);
   function recDerived(){
     const D=R.rec,pages=D.range?.pages||0;
-    if(D.type==='tilawah'){const s=tlScore(D.tl);return {pages,safety:s,ev:tlEval(s),tilawah:true}}
+    if(D.type==='tilawah'){let s=0;try{s=D.v2?v2Payload(D,true).overall_score:tlScore(D.tl)}catch(e){}return {pages,safety:s,ev:tlEval(s),tilawah:true}}
     let v;try{v=computeRecitationV6({pages_count:pages,mistakes:D.mistakes,prompts:D.prompts,selection_data:{qcf_line_keys:D.range?.lineKeys||[],over_limit_pages:overLimitPagesOf(D)}})}catch(_e){v={safety_percentage:0,evaluation:'not_rated'}}
     return {pages,safety:v.safety_percentage,ev:pages>0?v.evaluation:'not_rated',tilawah:false};
   }
@@ -745,14 +843,17 @@
   }
   function recBody(){
     const D=R.rec,st=studentOf(D.sid),se=sessionOf(D.seId),d=recDerived();
-    const types=isTathbit(st)?[['review_far','تثبيت','Replay'],['tilawah','تلاوة','AutoStories']]:[['new_hifz','حفظ','MenuBook'],['review_near','مراجعة','Replay'],['sard','سرد','RecordVoiceOver'],['tilawah','تلاوة','AutoStories'],...(D.type==='test'||isProgramSession(se)?[['test','اختبار','Verified']]:[])];
+    const types=(isProgramSession(se)?[['tilawah','تلاوة','AutoStories'],['test','اختبار','Verified']]:isTathbit(st)?[['review_far','تثبيت','Replay'],['sard','سرد','RecordVoiceOver'],['test','اختبار','Verified']]:[['new_hifz','حفظ','MenuBook'],['review_near','مراجعة','Replay'],['sard','سرد','RecordVoiceOver'],['tilawah','تلاوة','AutoStories'],['test','اختبار','Verified']]).filter(([k])=>k===D.type||matchesSession(se.session_type,k));
     const rg=D.range,label=rg?(rg.mode==='surahs'&&rg.selectedSurahs.length?rg.selectedSurahs.map(surahName).join('، '):rg.mode==='juz'&&rg.selectedJuz.length?`الأجزاء ${rg.selectedJuz.join('، ')}`:rangeLabel(rg.startSurah,rg.startAyah,rg.endSurah,rg.endAyah,rg.startPage,rg.endPage)):null;
     const rangeCard=`<section class="nr-range"><div class="nr-range-h"><span class="nr-range-i">${ic('MenuBook',24)}</span><div><small>المقرر القرآني</small><b>${h(label||'لم يتم اختيار نطاق بعد')}</b></div></div>
       ${d.pages>0.0001?`<div class="nr-pills">${NX.pill(`${plain(d.pages)} صفحة`,'info')}${rg?.ayahs?NX.pill(`${rg.ayahs} آية`,'info'):''}</div>`:''}
       ${NX.btn(label?'تعديل المقرر':'اختيار المقرر من المصحف',{icon:'AutoStories',full:true,onclick:'NSR.openPicker()'})}
-      ${rg&&!d.tilawah&&window.HalaqatiMushaf?NX.btn('تعليم الأخطاء والتلقين على المصحف',{icon:'Edit',full:true,kind:'outlined',onclick:'NSR.openMushaf()'}):''}</section>`;
+      ${rg&&(!d.tilawah||D.v2)&&window.HalaqatiMushaf?NX.btn(D.v2?'تعليم أخطاء التلاوة على المصحف':'تعليم الأخطاء والتلقين على المصحف',{icon:'Edit',full:true,kind:'outlined',onclick:'NSR.openMushaf()'}):''}</section>`;
     let mid;
-    if(d.tilawah){
+    if(d.tilawah&&D.v2){
+      const a=D.tl,V=window.HalaqatiTilawahV2;
+      mid=`<section class="nr-tilawah"><h4>تقييم التلاوة V2 · حفص</h4>${NX.notice('تقييم يدوي مستقل عن أخطاء الحفظ. العلامة المصححة تبقى ضمن العدد التاريخي.','info')}<div class="nr-cnt-row">${[['manual_jali_words','أخطاء الكلمات'],['manual_jali_letters','أخطاء الحروف'],['manual_jali_harakat','أخطاء الحركات']].map(([k,l])=>counter(l,a[k],"tlCnt('"+k+"',-1)","tlCnt('"+k+"',1)")).join('')}</div>${RATINGS.slice(0,3).map(([k,l])=>`<div class="nr-rate"><label for="nrR_${k}"><span>${l}</span><b id="nrRv_${k}">${a[k]}/5</b></label><input id="nrR_${k}" type="range" min="1" max="5" step="1" value="${a[k]}" oninput="NSR.tl('${k}',+this.value,true)"></div>`).join('')}<b>هل تمت مراجعة الورد؟</b><div class="nr-chipgrid">${NX.chip('نعم',{selected:a.ward_reviewed===true,onclick:"NSR.tl('ward_reviewed',true)"})}${NX.chip('لا',{selected:a.ward_reviewed===false,onclick:"NSR.tl('ward_reviewed',false)"})}</div><h4>التصحيحات السابقة</h4>${D.previousLoading?'جارٍ التحميل…':a.previous_lookup_status!=='available'?`<p>تعذر تحميل التصحيحات السابقة.</p><label><input type="checkbox" ${D.previousAck?'checked':''} onchange="NSR.R.rec.previousAck=this.checked;NSR.refreshV2()"> أتابع دون بيانات سابقة</label>${NX.btn('إعادة المحاولة',{kind:'outlined',onclick:'NSR.retryPrevious()'})}`:a.previous_issue_keys.length?`<p>${a.previous_issue_keys.map(k=>h(V.CATEGORIES[k]||k)).join('، ')}</p><label>الالتزام بالتصحيح <select onchange="NSR.tl('correction_adherence',this.value===''?null:+this.value)"><option value="">اختر</option>${[0,1,2,3,4,5].map(n=>`<option value="${n}" ${a.correction_adherence===n?'selected':''}>${n}/5</option>`).join('')}</select></label>`:'<p>لا توجد تصحيحات سابقة متاحة.</p>'}${a.previous_marks.map((m,i)=>m?.mark_id&&m.correction_state!=='corrected'?`<label class="nr-rec"><input type="checkbox" ${a.followed_refs.includes(a.previous_record_id+':'+m.mark_id)?'checked':''} onchange="NSR.followMark(${i},this.checked)"> متابعة ${h(V.CATEGORIES[m.category]||m.category)} · ص ${h(m.page)} · ${h(m.word_id)}</label>`:'').join('')}<h4>علامات الجلسة (${a.marks.length})</h4>${a.marks.map((m,i)=>m?.mark_id&&Object.hasOwn(V.CATEGORIES,m.category)?`<div class="nr-rec"><div class="nr-rec-t"><b>${h(V.CATEGORIES[m.category])} · ${h(m.word_id)}</b><span>ص ${h(m.page)} · ${h(m.occurrences)} · ${m.correction_state==='corrected'?'مصححة':'مفتوحة'}</span></div>${NX.btn(m.correction_state==='corrected'?'إلغاء التصحيح':'تصحيح',{kind:'outlined',onclick:`NSR.correctMark(${i})`})}${NX.btn('حذف',{kind:'text',onclick:`NSR.eraseMark(${i})`})}</div>`:'<p>علامة من إصدار آخر محفوظة دون تعديل.</p>').join('')}<b>مواضع متابعة يدوية</b><div class="nr-chipgrid">${Object.entries(V.CATEGORIES).map(([k,l])=>NX.chip(l,{selected:a.issues.has(k),check:false,onclick:`NSR.tlIssue('${k}')`})).join('')}</div></section>`;
+    }else if(d.tilawah){
       const a=D.tl;
       mid=`<section class="nr-tilawah"><h4>تقييم التلاوة</h4><p class="nr-hint">تقييم يدوي من المحفّظ؛ لا يعتمد على كشف آلي لأحكام التجويد.</p>
         <b class="nr-lab">الرواية / القراءة</b><div class="nr-chipgrid">${RIWAYAH.map(([k,l])=>NX.chip(l,{selected:a.riwayah===k,check:false,onclick:`NSR.tl('riwayah','${k}')`})).join('')}</div>
@@ -773,7 +874,7 @@
     const D=R.rec,d=recDerived();
     return `${D.existing?`<button type="button" class="nx-btn nx-text nr-del-btn" ${D.saving?'disabled':''} onclick="NSR.delFromDlg()">${ic('DeleteOutline',18)}<span>حذف</span></button>`:''}
       ${NX.btn('إلغاء',{kind:'outlined',disabled:D.saving,onclick:"NX.closeDialog('nrRecDlg')",cls:'nr-f-cancel'})}
-      <button type="button" id="nrRecSave" class="nx-btn nx-filled nr-f-save" ${(D.saving||!(d.pages>0))?'disabled':''} onclick="NSR.saveRec()">${ic('Save',18)}<span>${D.saving?'جارٍ الحفظ…':D.existing?'حفظ التعديل':'حفظ التسميع'}</span></button>`;
+      <button type="button" id="nrRecSave" class="nx-btn nx-filled nr-f-save" ${(D.saving||!(d.pages>0)||!v2Ready(D))?'disabled':''} onclick="NSR.saveRec()">${ic('Save',18)}<span>${D.saving?'جارٍ الحفظ…':D.existing?'حفظ التعديل':'حفظ التسميع'}</span></button>`;
   }
   function drawRec(){
     const D=R.rec,st=studentOf(D.sid);
@@ -782,10 +883,10 @@
   function partialRec(){
     const D=R.rec;if(!D)return;const d=recDerived();
     const ev=$id('nrEval');if(ev)ev.outerHTML=evalCard(d);
-    const btn=$id('nrRecSave');if(btn)btn.disabled=D.saving||!(d.pages>0);
+    const btn=$id('nrRecSave');if(btn)btn.disabled=D.saving||!(d.pages>0)||!v2Ready(D);
   }
   NS.setType=function(k){
-    const D=R.rec;D.note=$id('nrRecNote')?.value??D.note;D.type=k;
+    const D=R.rec;if(D.v2&&k!==D.type)return toast('افتح تسميعًا مستقلاً لتغيير نوع النشاط');if(!matchesSession(sessionOf(D.seId)?.session_type,k)&&k!==D.type)return;D.note=$id('nrRecNote')?.value??D.note;D.type=k;
     // switching the activity discards the picked range (Android: selectedQuranRange=null, pages=0) unless it came from the plan; re-apply the plan duty when one exists
     D.range=null;D.planId=null;D.planType=null;D.mushaf=null;
     if(!D.existing&&k!=='tilawah'){
@@ -800,6 +901,11 @@
     if(live){const o=$id('nrRv_'+key);if(o)o.textContent=val+'/5';partialRec();return}
     drawRec();
   };
+  NS.refreshV2=()=>partialRec();
+  NS.retryPrevious=async()=>{const D=R.rec;if(!D?.v2||D.previousLoading)return;await loadPreviousTilawah(D);if(R.rec===D)drawRec()};
+  NS.followMark=(i,on)=>{const A=R.rec.tl,m=A.previous_marks[i];if(!m?.mark_id||!A.previous_record_id)return;const ref=A.previous_record_id+':'+m.mark_id;A.followed_refs=A.followed_refs.filter(x=>x!==ref);if(on)A.followed_refs.push(ref)};
+  NS.correctMark=i=>{const A=R.rec.tl,m=A.marks[i];if(m?.mark_id)A.marks=window.HalaqatiTilawahV2.toggleTilawahCorrection(A.marks,m.mark_id);drawRec()};
+  NS.eraseMark=i=>{const A=R.rec.tl,m=A.marks[i];if(m?.mark_id&&Object.hasOwn(window.HalaqatiTilawahV2.CATEGORIES,m.category))A.marks=A.marks.filter((x,j)=>i!==j);drawRec()};
   NS.tlCnt=function(key,delta){const a=R.rec.tl;a[key]=Math.max(0,a[key]+delta);drawRec()};
   NS.tlIssue=function(k){const s=R.rec.tl.issues;s.has(k)?s.delete(k):s.add(k);drawRec()};
   NS.delFromDlg=function(){const D=R.rec;if(!D?.existing)return;NX.closeDialog('nrRecDlg');NS.delRec(D.sid,D.existing.id)};
@@ -808,21 +914,24 @@
     const D=R.rec;if(!D||D.saving)return;
     D.note=$id('nrRecNote')?.value??D.note;
     const se=sessionOf(D.seId),st=studentOf(D.sid),d=recDerived(),rg=D.range;
-    if(!(d.pages>0))return;
+    if(!(d.pages>0)||!v2Ready(D))return;
+    if(D.v2&&(!canManage()||uid()!==D.account||se?.status!=='open'))return toast('تغير الحساب أو حالة الجلسة');
+    if(!D.existing&&!matchesSession(se.session_type,D.type))return toast('نوع التسميع لا يطابق نوع الجلسة');
     D.error=null;
     try{
       const tl=D.type==='tilawah';
-      const dbId=D.existing?.id||offlineUuid();
-      const sd={mode:rg.mode||'ayahs',selected_juz:rg.selectedJuz||[],start_global:null,end_global:null,qcf_line_keys:rg.lineKeys||[],over_limit_pages:overLimitPagesOf(D),smart_plan_id:D.planId||null,smart_plan_type:D.planType||null,smart_plan_date:D.planId?(D.planDate||se.session_date):null};
-      if(tl){const a=D.tl;sd.tilawah_assessment={version:1,riwayah:a.riwayah,lahn_jali:a.lahn_jali,lahn_khafi:a.lahn_khafi,makharij:a.makharij,tajweed:a.tajweed,waqf_ibtida:a.waqf_ibtida,fluency:a.fluency,issue_keys:[...a.issues].sort(),overall_score:tlScore(a),manual_teacher_assessment:true}}
-      const data={session_id:se.id,student_id:D.sid,activity_type:D.type,input_method:rg.mode||'ayahs',start_surah:rg.startSurah||null,start_ayah:rg.startAyah||null,end_surah:rg.endSurah||null,end_ayah:rg.endAyah||null,start_page:rg.startPage||null,end_page:rg.endPage||null,pages_count:d.pages,ayahs_count:rg.ayahs||0,surahs_count:rg.surahs||0,mistakes:tl?D.tl.lahn_jali+D.tl.lahn_khafi:D.mistakes,prompts:tl?0:D.prompts,teacher_note:(D.note||'').trim()||null,selected_surahs:rg.selectedSurahs||[],selection_data:sd,created_by:uid()};
+      const dbId=D.clientId||D.existing?.id||offlineUuid();
+      const sd={...(D.v2?D.existing?.selection_data||{}:{}),mode:rg.mode||'ayahs',selected_juz:rg.selectedJuz||[],start_global:null,end_global:null,qcf_line_keys:rg.lineKeys||[],over_limit_pages:overLimitPagesOf(D),smart_plan_id:D.planId||null,smart_plan_type:D.planType||null,smart_plan_date:D.planId?(D.planDate||se.session_date):null};
+      if(tl&&D.v2){sd.tilawah_assessment=v2Payload(D);sd.over_limit_pages=[];}
+      else if(tl){const a=D.tl;sd.tilawah_assessment={version:1,riwayah:a.riwayah,lahn_jali:a.lahn_jali,lahn_khafi:a.lahn_khafi,makharij:a.makharij,tajweed:a.tajweed,waqf_ibtida:a.waqf_ibtida,fluency:a.fluency,issue_keys:[...a.issues].sort(),overall_score:tlScore(a),manual_teacher_assessment:true}}
+      const data={session_id:se.id,student_id:D.sid,activity_type:D.type,input_method:rg.mode||'ayahs',start_surah:rg.startSurah||null,start_ayah:rg.startAyah||null,end_surah:rg.endSurah||null,end_ayah:rg.endAyah||null,start_page:rg.startPage||null,end_page:rg.endPage||null,pages_count:d.pages,ayahs_count:rg.ayahs||0,surahs_count:rg.surahs||0,mistakes:tl?(D.v2?sd.tilawah_assessment.lahn_jali:D.tl.lahn_jali+D.tl.lahn_khafi):D.mistakes,prompts:tl?0:D.prompts,teacher_note:(D.note||'').trim()||null,selected_surahs:rg.selectedSurahs||[],selection_data:sd,created_by:uid()};
       const wasEdit=!!D.existing;
       const rows=[];
       const others=recsOf(D.sid);
       const prevIds=others.map(r=>r.id);
       for(const r of others){
         if(sid_(r.id)===sid_(D.existing?.id)){rows.push(finishRow(se,D.sid,data,dbId))}
-        else rows.push(finishRow(se,D.sid,recData(se.id,D.sid,r),r.id));
+        else rows.push(finishRow(se,D.sid,recData(se.id,D.sid,r),r.id,true));
       }
       if(!wasEdit)rows.push(finishRow(se,D.sid,data,dbId));
       const payload=buildPayload(se,D.sid,rows);
@@ -840,7 +949,7 @@
   };
   function undoNew(seId,sid,newId,prevIds){
     const se=sessionOf(seId);if(!se)return;
-    const rows=recsOf(sid).filter(r=>sid_(r.id)!==sid_(newId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id));
+    const rows=recsOf(sid).filter(r=>sid_(r.id)!==sid_(newId)).map(r=>finishRow(se,sid,recData(se.id,sid,r),r.id,true));
     const payload=buildPayload(se,sid,rows);payload.existingRecIds=Array.from(new Set([...payload.existingRecIds,newId,...prevIds]));
     commitReport(se,payload);if(R.sid===sid_(seId))refreshCard(sid);snack('تم التراجع عن التسميع');
   }
@@ -979,6 +1088,7 @@
     mushafView=window.HalaqatiMushaf.mount($id('nrMushafHost'),{
       session:D.mushaf,
       getRange:()=>D.range,
+      tilawah:D.v2?{categories:window.HalaqatiTilawahV2.CATEGORIES,rows:()=>D.tl.marks,change:(ids,page,cat,erase)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{if(erase){A.marks=A.marks.filter(m=>!Object.hasOwn(V.CATEGORIES,m.category)||!ids.includes(m.word_id));return true}A.marks=V.addTilawahMarks(A.marks,ids,page,cat).map(m=>m.previous_mark_id||!A.previous_record_id||!A.previous_marks.some(p=>p.mark_id===m.mark_id&&p.correction_state!=='corrected')?m:{...m,previous_mark_id:A.previous_record_id+':'+m.mark_id});return true}catch(e){toast(e.message);return false}}}:null,
       getCounters:()=>({mistakes:D.mistakes,prompts:D.prompts}),
       getV6:()=>{const d=recDerived();return d.pages>0?{safety:d.safety,label:evalLabel(d.ev),pages:d.pages}:null},
       onMark:dl=>{D.mistakes=Math.max(0,D.mistakes+dl.mist);D.prompts=Math.max(0,D.prompts+dl.prompt)}
@@ -986,6 +1096,7 @@
   };
   NS.pickOk=function(){
     const r=pickCalc();if(!r.ok)return;
+    if(R.rec.v2&&R.rec.tl.marks.length){toast('احذف العلامات الحالية أو احتفظ بالمقرر الأصلي قبل تغييره');return}
     R.rec.range=r.res;R.rec.mushaf=null;R.pick.open=false;NX.closeDialog('nrPickDlg');
     // an explicitly picked range is no longer the plan's prefill, but the plan link stays so progress is credited
     drawRec();
