@@ -24,4 +24,5 @@ jobs:
           node --check src/features/native/sessions.js
           node --check src/features/native/roster.js
           node --check src/features/rc27/programs.js
-          node --test scripts/native-sessions.test.mjs
+          node --check src/features/native/management.js
+          node --test scripts/native-sessions.test.mjs scripts/session-schedule.test.mjs

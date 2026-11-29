@@ -262,8 +262,10 @@
   window.nsOpenTodayFor=async function(hid){
     try{
       const x=hq(hid),type=defaultTypeFor(x),t=todayKey();
+      if(!x||x.active===false||isArch(x))return say('الحلقة غير متاحة','error');
       let se=(masterSessions().concat(state.sessions||[])).find(s=>s.halaqa_id===hid&&String(s.session_date).slice(0,10)===t&&s.session_type===type&&s.status!=='cancelled'&&!isArch(s));
       if(!se){
+        if(!window.HalaqatiSessionSchedule.allowsAutomatic(t,x))return say('الإنشاء التلقائي غير مفعّل لهذا اليوم؛ يمكنك إنشاء جلسة يدويًا.','error');
         const id=typeof offlineUuid==='function'?offlineUuid():'offline-se-'+Date.now();
         se={id,halaqa_id:hid,session_date:t,session_type:type,title:null,status:'open',created_by:state.user?.id||null,created_at:new Date().toISOString(),_offline:true,activity_data:{quick_start:true}};
         state.offlineRosterCache=state.offlineRosterCache||{};state.offlineRosterCache[id]={attendance:[],notes:[],recitations:[]};

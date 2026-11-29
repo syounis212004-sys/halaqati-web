@@ -42,6 +42,8 @@ import * as contestRules from './features/contests/rules.mjs';
 import * as reminderLogic from './features/reminders/schedule.mjs';
 window.ContestRules = contestRules;
 window.ReminderLogic = reminderLogic;
+import * as sessionSchedule from './features/native/session-schedule.mjs';
+window.HalaqatiSessionSchedule = sessionSchedule;
 import * as mushafJump from './features/native/mushaf-jump.mjs';
 window.HalaqatiMushafJump = mushafJump;
 import * as dkEngine from './features/native/dk/dk-engine.mjs';

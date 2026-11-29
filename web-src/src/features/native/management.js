@@ -75,7 +75,7 @@ function hqData(x){
 function hqMeta(x){
   if((x.halaqa_type||'regular')==='regular')return '';
   const lab=(list,k)=>(list.find(e=>e[0]===k)||[0,k==='open'?'مستوى مفتوح':k==='general_hifz'?'حفظ عام':k])[1];
-  return [cs(x.program_specialization)&&lab(SPECS,x.program_specialization),cs(x.program_level)&&lab(LEVELS,x.program_level),cs(x.assessment_type)&&x.assessment_type!=='none'&&lab(ASSESS,x.assessment_type)].filter(v=>v&&v!=='null').join(' · ');
+  return [cs(x.program_specialization)&&lab(SPECS,x.program_specialization),cs(x.program_level)&&lab(LEVELS,x.program_level),cs(x.program_stage)&&lab(STAGES,x.program_stage),cs(x.assessment_type)&&x.assessment_type!=='none'&&lab(ASSESS,x.assessment_type)].filter(v=>v&&v!=='null').join(' · ');
 }
 function hqKebab(x){
   const arc=isArch(x),act=x.active!==false;
@@ -192,6 +192,7 @@ G.archive=async function(id){
 let F=null;
 const SPECS=[['hifz','حفظ'],['intensive_hifz','حفظ مكثف'],['tathbit','تثبيت'],['tilawah','تلاوة'],['tajweed_theory','تجويد نظري'],['tajweed_applied','تجويد تطبيقي'],['noorani','القاعدة النورانية'],['ijazah','إجازة'],['qiraat','قراءات'],['teacher_training','تأهيل محفظين'],['reading_support','علاج ضعف القراءة'],['selected_surahs','سور/أجزاء محددة'],['general','برنامج عام']];
 const ASSESS=[['none','بدون تقييم'],['attendance','حضور والتزام'],['rubric','تقييم مهاري'],['exam','اختبار'],['ijazah','إجازة/سند']];
+const STAGES=[['','غير محددة'],['reading_foundations','أساسيات القراءة'],['noorani','القاعدة النورانية'],['golden_rule','القاعدة الذهبية'],['introductory','تمهيدية'],['qualifying','تأهيلية'],['advanced','متقدمة'],['sanad_preparation','إعداد للسند'],['sanad_ijazah','السند والإجازة'],['qiraat','القراءات']];
 const LEVELS=[['beginner','مبتدئ'],['intermediate','متوسط'],['advanced','متقدم'],['mixed','مختلط']];
 const defSpec=t=>t==='tajweed'?'tajweed_applied':t==='tilawah'?'tilawah':t==='training'?'teacher_training':'general';
 const hqValid=()=>F&&F.name.trim().length>=2&&(F.type==='regular'||F.ends>=F.starts);
@@ -200,15 +201,17 @@ G.hqEdit=function(id){
   const c=id?hqFind(id):null;
   F={id:c?.id||'',cur:c,name:c?.name||'',location:cs(c?.location),schedule:cs(c?.schedule_text),description:cs(c?.description),logo:isLogo(c?.logo_path)?c.logo_path:null,
     type:typeCanon(c?.halaqa_type||'regular'),kind:cs(c?.program_kind),spec:cs(c?.program_specialization),level:c?.program_level||'mixed',assess:c?.assessment_type||'none',
-    affects:!!c?.affects_primary_plan,starts:String(c?.starts_on||'').slice(0,10)||todayStr(),ends:String(c?.ends_on||'').slice(0,10)||addMonthStr(),saving:false,error:''};
+    stage:cs(c?.program_stage),days:Array.isArray(c?.session_weekdays)?c.session_weekdays.slice():null,auto:typeof c?.auto_session_enabled==='boolean'?c.auto_session_enabled:null,affects:!!c?.affects_primary_plan,starts:String(c?.starts_on||'').slice(0,10)||todayStr(),ends:String(c?.ends_on||'').slice(0,10)||addMonthStr(),saving:false,error:''};
   hqDlg();
 };
 function hqDlg(){
   const prog=F.type!=='regular';
   const types=[['regular','أساسية'],['tilawah','التلاوة والتجويد'],['training','تأهيلية'],['course','دورة']];
+  const scheduleRules=window.HalaqatiSessionSchedule,selectedDays=scheduleRules.scheduleDays(prog,F.days);
   const progBlock=prog?`
     ${NX.select('التخصص',SPECS.map(([value,label])=>({value,label})),{value:F.spec||defSpec(F.type),onchange:"NGM.hqSet('spec',this.value)"})}
     ${NX.field('طبيعة البرنامج / ملاحظة تعريفية',{value:F.kind,oninput:"NGM.hqSet('kind',this.value,1)"})}
+    ${NX.select('المرحلة التعليمية',STAGES.map(([value,label])=>({value,label})),{value:F.stage,onchange:"NGM.hqSet('stage',this.value)"})}
     <div class="ngm-fl"><span>المستوى</span>${chipGrid(LEVELS.map(([k,l])=>({label:l,selected:F.level===k,onclick:`NGM.hqSet('level','${k}')`})))}</div>
     ${NX.select('نمط التقييم',ASSESS.map(([value,label])=>({value,label})),{value:F.assess,onchange:"NGM.hqSet('assess',this.value)"})}
     <label class="ngm-switch"><span><b>يؤثر على الخطة الأساسية</b><small>فعّله فقط إذا كان إنجاز هذا البرنامج يجب أن يدخل في تقدم خطة الطالب الأساسية.</small></span><input type="checkbox" class="nx-switch" ${F.affects?'checked':''} onchange="NGM.hqSet('affects',this.checked,1)"></label>
@@ -220,6 +223,8 @@ function hqDlg(){
     ${NX.field('اسم الحلقة',{value:F.name,oninput:"NGM.hqSet('name',this.value,1)"})}
     <div class="ngm-fl"><span>نوع الحلقة / البرنامج</span>${chipGrid(types.map(([k,l])=>({label:l,selected:F.type===k,onclick:`NGM.hqSet('type','${k}')`})))}</div>
     ${progBlock}
+    <label class="ngm-switch"><span><b>إنشاء جلسة اليوم تلقائيًا</b><small>حسب أيام العمل المحددة؛ يبقى الإنشاء اليدوي متاحًا.</small></span><input type="checkbox" class="nx-switch" ${scheduleRules.automaticEnabled(prog,F.auto)?'checked':''} onchange="NGM.hqSet('auto',this.checked,1)"></label>
+    <div class="ngm-fl"><span>أيام العمل الأسبوعية</span>${chipGrid(scheduleRules.WEEKDAYS.map(([k,l])=>({label:l,selected:selectedDays.includes(k),onclick:`NGM.hqDay(${k})`})))}</div>
     <div class="ngm-two">${NX.field('المكان',{value:F.location,oninput:"NGM.hqSet('location',this.value,1)"})}${NX.field('البرنامج',{value:F.schedule,oninput:"NGM.hqSet('schedule',this.value,1)"})}</div>
     ${NX.field('الوصف',{html:`<textarea rows="3" oninput="NGM.hqSet('description',this.value,1)">${h(F.description)}</textarea>`})}
     ${prog?NX.notice('طلاب هذه الدورة يمكن إضافتهم كعضوية إضافية دون نقلهم من حلقتهم الأساسية.','info'):''}
@@ -232,6 +237,7 @@ G.hqSet=function(k,v,quiet){
   if(quiet){const b=$i('ngmHqSave');if(b)b.disabled=F.saving||!hqValid();return}
   hqDlg();
 };
+G.hqDay=function(day){if(!F)return;const days=new Set(window.HalaqatiSessionSchedule.scheduleDays(F.type!=='regular',F.days));days.has(day)?days.delete(day):days.add(day);F.days=[...days];hqDlg()};
 G.hqLogo=async function(inp){
   const f=inp.files&&inp.files[0];if(!f||!F)return;
   try{F.logo=await compressLogo(f);F.error='';hqDlg()}catch(e){F.error=err(e)||'تعذر قراءة الصورة';hqDlg()}
@@ -261,7 +267,7 @@ G.hqSave=async function(){
   F.saving=true;F.error='';hqDlg();
   const prog=F.type!=='regular',old=F.cur,t=s=>String(s||'').trim()||null;
   const obj={name:F.name.trim(),location:t(F.location),schedule_text:t(F.schedule),description:t(F.description),halaqa_type:F.type,
-    program_kind:prog?t(F.kind):null,program_specialization:prog?(F.spec||defSpec(F.type)):null,program_level:prog?F.level:null,assessment_type:prog?F.assess:null,
+    program_kind:prog?t(F.kind):null,program_specialization:prog?(F.spec||defSpec(F.type)):null,program_level:prog?F.level:null,program_stage:prog?(F.stage||null):null,session_weekdays:F.days,auto_session_enabled:F.auto,assessment_type:prog?F.assess:null,
     affects_primary_plan:prog&&F.affects,starts_on:prog?F.starts:null,ends_on:prog?F.ends:null,allow_secondary_members:true,active:old?old.active!==false:true,logo_path:F.logo||null};
   try{
     await saveMasterLocal('halaqa',F.id,obj);
