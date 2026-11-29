@@ -1,0 +1,78 @@
+name: Web Graphify knowledge
+on:
+  workflow_dispatch:
+  push:
+    branches: [chore/web-graphify-knowledge, main]
+    paths:
+      - 'web-src/**'
+      - 'docs/**'
+      - 'tools/knowledge/**'
+      - '.graphify*'
+      - 'AGENTS.md'
+      - '.github/workflows/web-graphify.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'web-src/**'
+      - 'tools/knowledge/**'
+      - '.graphify*'
+      - 'graphify-out/**'
+      - '.github/workflows/web-graphify.yml'
+permissions:
+  contents: read
+concurrency:
+  group: web-graphify-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  knowledge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Graphify and generate graph
+        run: bash tools/knowledge/bootstrap.sh
+      - name: Validate portable graph and smoke-test bounded query
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          if [ -x .venv-graphify/bin/graphify ]; then export PATH="$PWD/.venv-graphify/bin:$PATH"; fi
+          "$(cat graphify-out/.graphify_python)" tools/knowledge/manage.py verify
+          "$(cat graphify-out/.graphify_python)" tools/knowledge/manage.py status
+          graphify query "sessions students guardian programs" --budget 900
+          cat graphify-out/coverage.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-graphify-portable
+          path: |
+            graphify-out/graph.json
+            graphify-out/manifest.json
+            graphify-out/coverage.json
+          if-no-files-found: error
+  persist-initial-graph:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/chore/web-graphify-knowledge'
+    needs: knowledge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chore/web-graphify-knowledge
+      - name: Require original source revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-graphify-portable
+          path: graphify-out
+      - name: Persist verified graph on setup branch only
+        run: |
+          git add graphify-out/graph.json graphify-out/manifest.json graphify-out/coverage.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "chore: persist verified Web Graphify index"
+          git push origin HEAD:chore/web-graphify-knowledge

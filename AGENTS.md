@@ -7,7 +7,14 @@
 - حافظ على RTL وخط Cairo و`HalaqatiMotion` ورموز `--hm-*` وتخفيف الحركة (`core/motion-system.js`، `styles/motion.css`).
 - يلزم طلب صريح لتغيير منطق Supabase أو بيانات المستخدمين أو الأدوار والصلاحيات أو RLS، وإذن صريح للنشر. افحص مشغّلات GitHub Actions قبل الدفع إلى `main`.
 
-## المخطط أولًا
+## Graphify أولًا (متوافق مع Android)
+
+- الإصدار المثبّت `graphifyy[sql]==0.9.121`. في بيئة جديدة شغّل `bash tools/knowledge/bootstrap.sh`، ثم `graphify query "السؤال المحدد" --budget 900` قبل قراءة الكود. استعمل `graphify path` و`graphify explain` للعلاقات. لا تُحمّل JSON الكامل إلى السياق.
+- مخطط UA الحالي يبقى مكملًا للتحقق من الجداول وRPC. لا تنقل أي رسم Android إلى Web؛ لكل مخطط مصدر مستقل. العلاقات المستنتجة تحتاج تحققًا من المصدر.
+- بعد تعديل الكود شغّل `graphify update .` ثم `python tools/knowledge/manage.py snapshot` باستخدام مفسر Graphify، وأودع graph.json/manifest.json/coverage.json فقط. حافظ على الاستثناءات ولا تنشر الرسم في GitHub Pages.
+- قبل نقل الميزات طبّق Ponytail، وSuperpowers systematic-debugging وtest-driven-development وverification-before-completion؛ استخدم مهارات الواجهة والحركة الموجودة بحسب النطاق. سجّل الأوامر والنتائج الفعلية.
+
+## المخطط الحالي UA (مكمل)
 
 لا تقرأ `.ua/knowledge-graph.json` (≈1.1 MB) ولا `.ua/fingerprints.json` ولا `.ua/intermediate/` ولا `docs/KNOWLEDGE_GRAPH_AR.md` كاملة (الأخير لتحديث المخطط فقط). استعلم بـ`node .ua/tools/query-graph.mjs` مع: `impact <ملف...>` (متأثرون واختبارات وجداول/RPC)، `file <مسار>`، `function <اسم>`، `page <اسم>`، `table|rpc <اسم>`، `search <كلمة>`. الخيارات: `--limit N` (8 افتراضيًا، والمجاميع دقيقة)، `--verify` (يفحص علاقات `inferred` في نص المصدر). الخرج سطر JSON وعلى كل علاقة `conf`.
 
