@@ -64,6 +64,7 @@ jobs:
 
       # Import only the exact Android release created after all verification gates.
       # If the build has not passed, keep serving the current approved update.
+      # Release v2.91.20 approved after all 17 jobs passed in run 46238867466.
       - name: Import verified Halaqati v2.91.20 when published
         shell: bash
         env:
