@@ -208,7 +208,7 @@ function activityMatches(planInput, record) {
   const details = selectionData(record);
   const taggedPlan = details.smart_plan_id || details.plan_id;
   if (taggedPlan && taggedPlan !== plan.id && plan.id !== '__review_source__') return false;
-  if (taggedPlan === plan.id) return true;
+  // The monthly plan ID is shared by Hifz and Sard phases. A tag does not override activity type.
   const activity = String(record?.activity_type || '').toLowerCase();
   return TYPE_ACTIVITIES[plan.plan_type]?.has(activity) || false;
 }

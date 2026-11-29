@@ -1,0 +1,53 @@
+name: Package Web 2.91.28 and publish
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/package-web-29128.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: halaqati-web-package
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify and build web only
+        working-directory: web-src
+        run: |
+          npm ci
+          npm run check:legacy
+          node --test scripts/native-sessions.test.mjs scripts/session-schedule.test.mjs scripts/education-score.test.mjs scripts/education-api.test.mjs scripts/education-history.test.mjs scripts/roster-membership.test.mjs scripts/tilawah-v2.test.mjs scripts/tilawah-editor.test.mjs scripts/scope-enrollment.test.mjs scripts/landing-tour.test.mjs scripts/education-outbox.test.mjs scripts/scoped-membership.test.mjs scripts/student-plan-summary.test.mjs scripts/plan-activity-isolation.test.mjs scripts/smart-plans-v217.test.mjs
+          npm run build
+          npm run check:landing
+      - name: Package the verified web build
+        run: |
+          set -euo pipefail
+          test "$(node -p "require('./web-src/package.json').version")" = 2.91.28-web.1
+          test -s web-src/dist/index.html
+          ZIP=Halaqati-v2.91.28-web.zip
+          if [ -e "$ZIP" ]; then echo "::error::Web package already exists; refusing to overwrite"; exit 1; fi
+          (cd web-src/dist && zip -qr "../../$ZIP" .)
+          unzip -tq "$ZIP"
+          test "$(stat -c%s "$ZIP")" -lt 100000000
+          sha256sum "$ZIP"
+          git config user.name halaqati-release-bot
+          git config user.email actions@github.com
+          git add -- "$ZIP"
+          git commit -m "Publish Halaqati Web 2.91.28"
+          git push origin HEAD:main
+      - name: Start the existing Pages publication workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run halaqati_update_and_pages.yml --ref main

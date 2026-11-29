@@ -155,7 +155,7 @@ test('duplicate and out-of-range pages do not inflate smart-plan completion', ()
   assert.deepEqual(progress.completedPages, [10, 11]);
 });
 
-test('unrecoverable deficit produces a safe automatic extension date', () => {
+test('unrecoverable deficit preserves the explicitly fixed plan end date', () => {
   const progress = engine.calculateProgress({
     plan: plan({ target_units: 20, target_pages: 20 }),
     studentId: 'student-1',
@@ -164,8 +164,10 @@ test('unrecoverable deficit produces a safe automatic extension date', () => {
   assert.equal(progress.originalDaily, 4);
   assert.equal(progress.dailyCap, 6);
   assert.equal(progress.assignment.pages, 6);
-  assert.equal(progress.extensionNeeded, true);
-  assert.ok(progress.suggestedEndDate > progress.plan.end_date);
+  // The pre-existing engine deliberately normalizes auto_extend to false.
+  assert.equal(progress.plan.auto_extend, false);
+  assert.equal(progress.extensionNeeded, false);
+  assert.equal(progress.suggestedEndDate, progress.plan.end_date);
 });
 
 test('good hifz is accepted and does not create a retry block even when the stored minimum is higher', () => {

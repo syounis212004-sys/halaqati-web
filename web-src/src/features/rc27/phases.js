@@ -15,12 +15,12 @@
   const ROUTE_NAS='reverse_surahs_forward_ayahs',ROUTE_BAQ='forward_surahs_forward_ayahs';
   const TYPE_AR={hifz:'حفظ',sard:'سرد',tathbit:'تثبيت'},ST_AR={draft:'مسودة',active:'جارية',completed:'مكتملة',archived:'مؤرشفة'},PS_AR={not_started:'لم تبدأ',active:'جارية',completed:'مكتملة',skipped:'مستثناة'};
   const GOAL_AR={pages:'صفحات',juz:'أجزاء',quran_range:'نطاق من القرآن',open:'مفتوح'};
-  const S={plans:[],phases:[],states:[],templates:[],recs:new Map,at:0,loading:null,err:null};
+  const S={plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Map,at:0,loading:null,err:null};
 
   let phaseOwner=null;
-  function ensurePhaseOwner(){const user=state.user?.id||'';if(user===phaseOwner)return;phaseOwner=user;Object.assign(S,{plans:[],phases:[],states:[],templates:[],recs:new Map,at:0,bulkAt:0,loading:null,err:null});loadSnap()}
-  window.addEventListener('halaqati:reportchange',e=>{const p=e.detail;if(!p?.studentId)return;const date=state.sessions.find(x=>x.id===p.sessionId)?.session_date||T0(),old=S.recs.get(p.studentId)||[];const rows=(p.rows||[]).map(r=>({...r.data,id:r.dbId,session_id:p.sessionId,session_date:date,_offline:true}));S.recs.set(p.studentId,[...old.filter(r=>r.session_id!==p.sessionId),...rows]);S.bulkAt=0});
-  window.addEventListener('halaqati:sessionchange',e=>{S.at=0;S.bulkAt=0;if(e.detail?.structural&&navigator.onLine&&!state.offline)S.recs.clear()});
+  function ensurePhaseOwner(){const user=state.user?.id||'';if(user===phaseOwner)return;phaseOwner=user;Object.assign(S,{plans:[],phases:[],states:[],templates:[],recs:new Map,cardRecsLoaded:new Map,at:0,bulkAt:0,loading:null,err:null});loadSnap()}
+  window.addEventListener('halaqati:reportchange',e=>{ensurePhaseOwner();const p=e.detail;if(!p?.studentId)return;const date=state.sessions.find(x=>x.id===p.sessionId)?.session_date||T0(),old=S.recs.get(p.studentId)||[];const rows=(p.rows||[]).map(r=>({...r.data,id:r.dbId,session_id:p.sessionId,session_date:date,_offline:true}));S.recs.set(p.studentId,[...old.filter(r=>r.session_id!==p.sessionId),...rows]);S.bulkAt=0});
+  window.addEventListener('halaqati:sessionchange',e=>{S.at=0;S.bulkAt=0;if(e.detail?.structural&&navigator.onLine&&!state.offline){S.recs.clear();S.cardRecsLoaded.clear()}});
   // ================= engine (SmartPlanPhaseEngine) =================
   function enginePhase(p){return {id:p.id,planId:p.plan_id,order:p.phase_order,type:p.phase_type,start:String(p.start_date).slice(0,10),end:String(p.end_date).slice(0,10),weekdays:new Set(p.schedule_weekdays||[]),goalMode:p.goal_mode,targetPages:p.target_pages!=null?Number(p.target_pages):null,targetUnits:p.target_units!=null?Number(p.target_units):null,distribution:p.distribution_mode,startMode:p.start_mode,allowSurplus:p.allow_surplus!==false,status:p.status,raw:p}}
   function scheduledDates(ph,from,to){const s=from&&from>ph.start?from:ph.start,e=to&&to<ph.end?to:ph.end;const out=[];if(s>e)return out;for(let d=s;d<=e;d=addDays(d,1))if(ph.weekdays.has(wd(d)))out.push(d);return out}
@@ -361,16 +361,19 @@
     })();
     return S.loading;
   }
-  async function loadRecs(studentIds){
+  async function loadRecs(studentIds,forCard=false){
     ensurePhaseOwner();
-    const need=studentIds.filter(id=>!S.recs.has(id));if(!need.length)return;
+    const owner=state.user?.id;
+    const need=studentIds.filter(id=>forCard?Date.now()-(S.cardRecsLoaded.get(id)||0)>=60000:!S.recs.has(id));if(!need.length)return;
     const since=addDays(T0().slice(0,8)+'01',-190);
     for(let i=0;i<need.length;i+=15){
       const chunk=need.slice(i,i+15);
-      const {data,error}=await window.HalaqatiData.result(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,created_at,phase_id,selection_data,sessions!inner(session_date)').in('student_id',chunk).gte('sessions.session_date',since).order('id'),()=>state.user?.id);
+      const {data,error}=await window.HalaqatiData.result(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,created_at,phase_id,selection_data,session_id,sessions!inner(session_date,status,halaqa_id)').in('student_id',chunk).gte('sessions.session_date',since).neq('sessions.status','cancelled').order('id'),()=>state.user?.id);
       if(error)throw error;
+      if(!owner||owner!==state.user?.id||phaseOwner!==owner)throw Error('تغير الحساب أثناء تحميل التسميعات');
       chunk.forEach(id=>S.recs.set(id,[]));
-      (data||[]).forEach(r=>S.recs.get(r.student_id).push({...r,session_date:r.sessions?.session_date}));
+      (data||[]).forEach(r=>{if(S.recs.has(r.student_id))S.recs.get(r.student_id).push({...r,session_date:r.sessions?.session_date})});
+      if(forCard)chunk.forEach(id=>S.cardRecsLoaded.set(id,Date.now()));
     }
   }
 
@@ -382,7 +385,7 @@
     const rows=await window.HalaqatiData.all(()=>db.from('recitation_entries').select('id,student_id,activity_type,pages_count,start_surah,start_ayah,end_surah,end_ayah,evaluation,mistakes,prompts,safety_percentage,created_at,phase_id,selection_data,session_id,sessions!inner(session_date)').gte('sessions.session_date',since).order('created_at',{ascending:false}).order('id'),()=>state.user?.id);
     const by=new Map(studentIds.map(id=>[id,[]]));
     rows.forEach(r=>{if(by.has(r.student_id))by.get(r.student_id).push({...r,session_date:r.sessions?.session_date})});
-    by.forEach((v,k)=>S.recs.set(k,v));S.bulkAt=Date.now();S.bulkKey=key;S.latestRecs=rows;
+    by.forEach((v,k)=>{S.recs.set(k,v);S.cardRecsLoaded.delete(k)});S.bulkAt=Date.now();S.bulkKey=key;S.latestRecs=rows;
   }
   window.rc27PhasesPreload=()=>{if(navigator.onLine&&state.networkVerified&&state.user)load(false)};
 
@@ -535,7 +538,8 @@
     if(!isOnline())throw new Error('يلزم اتصال بالإنترنت لبدء دورة شهر جديدة');const m=T0().slice(0,8)+'01';
     const {data,error}=await db.rpc('rc19_start_month',{p_month_start:m});if(error)throw error;S.recs.clear();await load(true);return data;
   }
-  window.RC27Phases={S,loadRecsBulk,snapshot,previewPagesFrom,load,loadRecs,flush,savePhase,setPhaseStatus,upsertState,completePhaseForStudent,transition,bulkCycles,saveTemplate,applyTemplate,startMonth,progress,activePhase,validateTimeline,enginePhase,completedPages,lifecycle,hifzSpanPages};
+  function studentCardData(planId,sid){ensurePhaseOwner();return {phases:S.phases.filter(p=>p.plan_id===planId&&p.status!=='archived'),states:S.states.filter(s=>s.student_id===sid),records:S.cardRecsLoaded.has(sid)?S.recs.get(sid)||[]:null,ready:!!S.at,error:S.err};}
+  window.RC27Phases={S,studentCardData,loadRecsBulk,snapshot,previewPagesFrom,load,loadRecs,flush,savePhase,setPhaseStatus,upsertState,completePhaseForStudent,transition,bulkCycles,saveTemplate,applyTemplate,startMonth,progress,activePhase,validateTimeline,enginePhase,completedPages,lifecycle,hifzSpanPages};
 
   // ================= recitation tagging (native: tathbit never carries a phase) =================
   window.rc27TagPhase=function(data){
