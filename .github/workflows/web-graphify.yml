@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Regression tests for graph source provenance
+        run: PYTHONPATH=tools/knowledge python -m unittest discover -s tools/knowledge/tests -v
       - name: Install pinned Graphify and generate graph
         run: bash tools/knowledge/bootstrap.sh
       - name: Validate portable graph and smoke-test bounded query

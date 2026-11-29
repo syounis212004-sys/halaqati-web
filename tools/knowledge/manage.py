@@ -46,6 +46,31 @@ def provenance():
         return None
 
 
+def checked_sources(nodes, edges, ignored):
+    """Separate external import anchors from actual repository file provenance."""
+    import_targets = {e['target'] for e in edges
+                      if e.get('relation') in {'imports', 'imports_from', 'dynamic_import'}}
+    external = set()
+    sources = {str(e.get('source_file') or '') for e in edges} - {''}
+    for node in nodes:
+        source = str(node.get('source_file') or '')
+        if not source:
+            continue
+        if (node.get('type') == 'module' and node.get('label') == source
+                and node['id'] in import_targets
+                and re.fullmatch(r'(?:node:|@[\w.-]+/)?[\w][\w.-]*', source, re.ASCII)
+                and not (ROOT / source).exists()):
+            external.add(source)
+        else:
+            sources.add(source)
+    for source in sources:
+        path = Path(source)
+        assert not path.is_absolute() and '..' not in path.parts, 'Nonportable source path'
+        assert (ROOT / path).is_file(), f'Missing source: {source}'
+        assert not ignored(ROOT / path), f'Excluded source indexed: {source}'
+    return sources, external
+
+
 def verify():
     data = graph()
     nodes = data["nodes"]
@@ -57,12 +82,7 @@ def verify():
                for e in edges), "Missing confidence provenance"
     from graphify.detect import ignored_predicate
     ignored = ignored_predicate(ROOT, gitignore=True)
-    sources = {str(x.get("source_file") or "") for x in [*nodes, *edges]} - {""}
-    for source in sources:
-        path = Path(source)
-        assert not path.is_absolute() and ".." not in path.parts, "Nonportable source path"
-        assert (ROOT / path).is_file(), f"Missing source: {source}"
-        assert not ignored(ROOT / path), f"Excluded source indexed: {source}"
+    sources, external = checked_sources(nodes, edges, ignored)
     manifest = read_json(OUT / "manifest.json")
     assert all(not Path(k).is_absolute() for k in manifest), "Nonportable manifest"
     # No raw source, credentials or user datasets belong in a portable index.
@@ -73,7 +93,7 @@ def verify():
                  r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\b"]
     assert not any(re.search(pattern, text) for pattern in forbidden), "Credential-like value in graph"
     return {"nodes": len(nodes), "relationships": len(edges),
-            "source_files": len(sources), "source_tree": provenance(),
+            "source_files": len(sources), "external_modules": len(external), "source_tree": provenance(),
             "graphify_version": VERSION, "directed": data.get("directed"),
             "documentation_mode": "CLI extraction; no external semantic API calls",
             "semantic_nodes": sum(n.get("_origin") == "semantic" for n in nodes),
