@@ -607,6 +607,7 @@
   /** mirrors the row->data mapping + decorations of the legacy submit handler */
   function finishRow(se,sid,data,dbId,preserveExisting=false){
     const sd=data.selection_data||{};
+    if(preserveExisting&&sd.mushaf_marks_v1&&dbId)return {dbId,data,preserveExistingMushaf:true};
     if(preserveExisting&&v2Assessment(data)&&dbId)return {dbId,data:window.rc27AfterDecorate?window.rc27AfterDecorate(data):data,preserveExistingV2:true};
     const fake={dataset:{dbId:dbId||'',tilawah:JSON.stringify(sd.tilawah_assessment||null)}};
     if(!isProgramSession(se)&&!sd.smart_plan_id&&typeof window.halaqatiResolveSmartPlanForRecitation==='function'){
@@ -635,8 +636,11 @@
   // ---- delete recitation
   NS.delRec=function(sid,rid){
     const st=studentOf(sid);
+    const protectedRec=()=>recsOf(sid).find(r=>sid_(r.id)===sid_(rid))?.selection_data?.mushaf_marks_v1;
+    if(protectedRec())return toast('يحتوي التسميع على علامات مصحف؛ استخدم Android المحدّث لحذفه');
     NX.confirm('حذف التسميع',`سيُحذف تسميع ${h(st?.full_name)} فورًا وتُعاد حسبة الخطة.`,'حذف',()=>{
       const se=curSession();if(!se)return;
+      if(protectedRec())return toast('تغير التسميع؛ استخدم Android المحدّث');
       try{commitReport(se,buildPayload(se,sid,otherRows(se,sid,rid)))}catch(e){return setMessage(e.message||'تعذر حذف التسميع؛ تمت استعادته','warning')}
       refreshCard(sid);setMessage('تم حذف التسميع وإعادة حساب الخطة','success');
     },{danger:true});
@@ -800,6 +804,22 @@
     const program=isProgramSession(se);
     if(!program)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
+    const protectedMarks=existing?.selection_data?.mushaf_marks_v1;
+    if(protectedMarks){
+      if(Number(protectedMarks.version)!==1||!protectedMarks.revision)return toast('صيغة علامات أحدث؛ استخدم تطبيق Android المحدّث');
+      if(v2Assessment(existing))return toast('يحتوي التسميع على تقييم تلاوة وعلامات محفوظة؛ استخدم Android المحدّث لتعديله');
+      if(!state.networkVerified||!navigator.onLine||existing._offline||readOfflineQueue().some(op=>op.type==='report'&&op.payload?.rows?.some(row=>sid_(row.dbId)===sid_(existing.id))))return toast('زامن التسميع أولًا؛ تعديل مواضع العلامات من Android');
+      const account=uid(),note=window.prompt('التسميع يحتوي على علامات مصحف محفوظة. يمكنك تعديل الملاحظة فقط هنا؛ لتعديل النطاق أو العلامات استخدم Android المحدّث.',existing.teacher_note||'');
+      if(note===null||uid()!==account)return;
+      try{
+        const sd={...existing.selection_data,mushaf_marks_v1:{...protectedMarks,revision:offlineUuid(),base_revision:protectedMarks.revision}};
+        const result=await db.from('recitation_entries').update({teacher_note:note.trim()||null,selection_data:sd}).eq('id',existing.id).eq('student_id',sid).eq('session_id',se.id).select('id').single();
+        if(result.error)throw result.error;
+        toast('تم حفظ الملاحظة دون تغيير العلامات');
+        try{await loadSessionRosterData(se.id);refreshCard(sid)}catch(_e){toast('حُفظت الملاحظة؛ حدّث الجلسة لعرضها')}
+      }catch(e){toast(e?.code==='PT409'?'عُدّل التسميع على جهاز آخر؛ حدّث الجلسة أولًا':(e?.message||'تعذر حفظ الملاحظة'))}
+      return;
+    }
     const t=canonType(existing?.activity_type||type||defaultType(se,st));
     if(v2Assessment(existing)&&(!existing.selection_data?.tilawah_assessment?.revision||existing._offline||readOfflineQueue().some(op=>op.type==='report'&&op.payload?.rows?.some(row=>row.dbId===existing.id))))return toast('زامن التقييم المحفوظ أولًا قبل تعديله');
     if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
