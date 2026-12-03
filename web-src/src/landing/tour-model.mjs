@@ -1,4 +1,0 @@
-import {ROLES,SCREENS} from './content.js';
-export const GENERAL_TOUR=Object.freeze([{title:'حلقتك في مكان واحد',text:'إدارة الحلقات والطلاب والخطط والمصحف والتقارير من واجهة واحدة.',shot:'web-admin-home'},{title:'يوم التحفيظ',text:'الحضور، التسميع والتقييم مع المزامنة عند عودة الاتصال.',shot:'web-teacher-roster'},{title:'كل دور يرى ما يخصه',text:'اختر دورك لتتعرف إلى شاشاته وصلاحياته، دون إنشاء حساب أو تغيير بيانات حقيقية.',shot:null}]);
-export function tourPages(role){const r=ROLES.find(x=>x.id===role);return [...GENERAL_TOUR,...(r?[...r.screens.filter(id=>SCREENS.some(s=>s.id===id&&s.platform==='web')).map(id=>{const s=SCREENS.find(s=>s.id===id);return {title:s.title,text:s.caption,shot:id,role:r.id}}),{title:'طريقة الاستخدام',text:r.lead,role:r.id,interactive:true}]:[])];}
-export function tourStep(page,delta,length){return Math.min(Math.max(0,length-1),Math.max(0,page+delta));}
