@@ -10,7 +10,7 @@ const labels={active:'نشطة',upcoming:'قادمة',paused:'معلقة',in_rev
 const actions={approve:'اعتماد المسابقة',reject:'رفض الطلب',pause:'إيقاف مؤقت',resume:'استئناف',cancel:'إلغاء المسابقة',begin_review:'بدء أو تحديث المراجعة',signoff:'تأكيد اكتمال الرصد',finalize:'اعتماد النتائج',archive:'أرشفة',reopen:'إعادة فتح النتائج'};
 const status=c=>c.run_status||c.approval_status;
 const online=()=>navigator.onLine!==false;
-function reset(owner){Object.assign(V,{owner,legacy:false,filter:'active',contests:[],selected:null,day:null,rows:[],results:[],next:null,resultVersion:null,notice:'',busy:false,selection:new Set(),pending:null,setup:null});}
+function reset(owner){for(const id of ['cv2record','cv2create','cv2progress','cv2manage'])if(document.getElementById(id))R.closeSheet(id);Object.assign(V,{recording:null,createPending:null,management:null,correctionRows:[],loadedScope:null,freshView:false,owner,legacy:false,filter:'active',contests:[],selected:null,day:null,rows:[],results:[],next:null,resultVersion:null,notice:'',busy:false,selection:new Set(),pending:null,setup:null});}
 function requireAccount(owner=V.owner){if(!owner||owner!==account())throw new Error('تغيّر الحساب النشط');}
 async function rpc(name,args={},owner=V.owner){
  requireAccount(owner);if(!online())throw new Error('يلزم الاتصال بالإنترنت لهذه العملية على الويب');
@@ -41,20 +41,21 @@ function listHtml(role){
  R.pills(filters,V.filter,'RC50.contests.v2.filterBy')+(visible.length?visible.map(({c,i})=>'<article class="dn-card rc114-card"><div class="rc114-head"><h3>'+e(c.name)+'</h3><span class="rc114-pill neutral">'+e(labels[status(c)]||status(c))+'</span></div><p>'+e(c.title)+'</p><small><bdi dir="ltr">'+e(c.starts_on)+' — '+e(c.ends_on)+'</bdi></small><div class="dn-actions">'+btn('عرض التفاصيل','open('+i+')')+'</div></article>').join(''):R.card(R.empty('لا مسابقات في هذا القسم')));
 }
 async function readPage(append=false){
- const c=V.selected;if(!c)return;
+ const c=V.selected;if(!c)return;const owner=V.owner,after=append?V.next:null,version=V.resultVersion;
  const final=['finalized','archived'].includes(status(c));
- if(!append){V.rows=[];V.results=[];V.next=null;V.resultVersion=null;V.selection.clear();}
+ V.rows=[];V.results=[];V.next=null;V.resultVersion=null;V.selection.clear();V.freshView=false;
  if(final){
-  const page=await rpc('contest_v2_results',{p_contest:c.id,p_after_student:append?V.next:null,p_limit:100});
+  const page=await rpc('contest_v2_results',{p_contest:c.id,p_after_student:after,p_limit:100});
   if(!Array.isArray(page?.rows))throw new Error('رد نتائج غير صالح');
-  if(append&&page.result_version!==V.resultVersion)throw new Error('تغيرت نسخة النتائج؛ حدّث الصفحة');
-  const combined=[...V.results,...page.rows];if(new Set(combined.map(x=>x.student_key)).size!==combined.length)throw new Error('تكررت نتائج؛ حدّث الصفحة');
+  if(append&&page.result_version!==version)throw new Error('تغيرت نسخة النتائج؛ حدّث الصفحة');
+  const combined=page.rows;if(new Set(combined.map(x=>x.student_key)).size!==combined.length)throw new Error('تكررت نتائج؛ حدّث الصفحة');
   V.results=combined;V.resultVersion=page.result_version;V.next=page.next_after||null;
  }else if(['active','upcoming','paused','in_review'].includes(status(c))){
-  const page=L.decodeDaily(await rpc('contest_v2_daily',{p_contest:c.id,p_day:V.day,p_after_student:append?V.next:null,p_limit:100}));
-  const combined=[...V.rows,...page.rows];if(new Set(combined.map(x=>x.student_id+':'+x.prayer)).size!==combined.length)throw new Error('تكررت سجلات؛ حدّث الكشف');
+  const page=L.decodeDaily(await rpc('contest_v2_daily',{p_contest:c.id,p_day:V.day,p_after_student:after,p_limit:100}));
+  const combined=page.rows;if(new Set(combined.map(x=>x.student_id+':'+x.prayer)).size!==combined.length)throw new Error('تكررت سجلات؛ حدّث الكشف');
   V.rows=combined;V.next=page.next_after||null;
  }
+ requireAccount(owner);V.freshView=true;
 }
 V.open=async i=>{if(V.busy)return;V.selected=V.contests[i];if(!V.selected)return;V.day=[V.selected.server_day,V.selected.ends_on].sort()[0];if(V.day<V.selected.starts_on)V.day=V.selected.starts_on;V.busy=true;try{await readPage()}catch(ex){V.notice=err(ex)}finally{V.busy=false;render()}};
 V.refresh=async()=>{if(V.busy)return;V.busy=true;try{await readPage()}catch(ex){V.rows=[];V.results=[];V.notice=err(ex)}finally{V.busy=false;render()}};
@@ -77,7 +78,7 @@ function detailHtml(){
    html+='<div class="dn-actions" style="align-items:center"><span>'+e(L.PRAYERS[r.prayer])+': '+e(labels[r.status]||r.status)+'</span>'+(editable(r)?'<label class="dn-check"><input type="checkbox" id="cv2select'+i+'" '+(V.selection.has(i)?'checked':'')+' onchange="RC50.contests.v2.select('+i+',this.checked)">تحديد</label>'+btn('رصد','record('+i+')','tonal'):'')+'</div>';
   }if(last!==null)html+='</article>';
  }
- if(V.next)html+=btn('عرض المزيد','more()','tonal');
+ if(V.next)html+=btn('الصفحة التالية','more()','tonal');
  if(!V.rows.length&&!V.results.length)html+=R.card(R.empty('لا سجلات متاحة ضمن النطاق'));
  return html;
 }
@@ -91,7 +92,7 @@ C.bodyFor=async role=>{
   const list=await rpc('contest_v2_list',{},owner);
   if(!Array.isArray(list))throw new Error('قائمة غير صالحة');
   V.contests=list;
-  if(V.selected){V.selected=list.find(c=>c.id===V.selected.id)||null;if(!V.selected){V.rows=[];V.results=[];V.selection.clear();}}
+  if(V.selected){const old=V.selected;V.selected=list.find(c=>c.id===old.id)||null;if(!V.selected){V.rows=[];V.results=[];V.selection.clear();}else if(!V.freshView||status(old)!==status(V.selected)||old.result_version!==V.selected.result_version)await readPage();}requireAccount(owner);V.freshView=false;
   return V.selected?detailHtml():listHtml(role);
  }catch(ex){V.rows=[];V.results=[];V.selected=null;V.selection.clear();if(missing(ex))return legacyBody(role);return R.card(R.empty(err(ex)))+btn('الإعلانات السابقة','useLegacy()','tonal')+btn('إعادة المحاولة','useV2()');}
 };
@@ -112,6 +113,7 @@ V.action=async wire=>{
 };
 V.record=i=>V.recordSheet([i]);V.bulk=()=>{const ids=[...V.selection];if(!ids.length){V.notice='اختر السجلات المطلوب رصدها';render();return;}V.recordSheet(ids)};
 V.recordSheet=indices=>{
+ if(V.recording?.payload){R.sheet('cv2record','إعادة إرسال الرصد','<p>هناك دفعة لم يتأكد حفظها؛ أعد إرسالها بنفس المعرفات.</p>'+errorBox('cv2recorderr'),R.btn('إغلاق',"RC50.closeSheet('cv2record')",'text')+btn('إعادة الإرسال','submitRecord()'));return;}
  const rows=indices.map(i=>V.rows[i]);if(rows.some(r=>!r||!editable(r)))return;
  V.recording={contest:V.selected.id,rows,payload:null,owner:V.owner};
  const choices=['in_mosque','outside_mosque','not_prayed',...(rows.every(r=>r.can_override===true)?['excused','condition_unmet','none']:[])];
@@ -146,12 +148,11 @@ V.certificate=async(i,kind)=>{
  V.busy=true;
  try{const d=await rpc(issue?'contest_v2_issue_certificate':'contest_v2_certificate',{p_contest:c.id,p_student:r.student_key,p_kind:kind,...(issue?{p_version:V.resultVersion}:{})});
  if(!d.available)throw new Error(d.reason==='rank_hidden'?'عرض الرتبة غير مفعّل':'الشهادة غير متاحة');
- if(typeof window.HalaqatiCertificates?.saveFrozenRevision==='function')await window.HalaqatiCertificates.saveFrozenRevision(d.record,d.revision);
- V.notice='الشهادة الرسمية: '+d.record.certificate_number;
+ V.notice='الشهادة الرسمية: '+d.record.certificate_number+' — تنزيل PDF عبر الويب غير متاح بعد';
  }catch(ex){V.notice=err(ex)}finally{V.busy=false;render()}
 };
 V.openCreate=async()=>{
- if(V.busy)return;V.busy=true;
+ if(V.busy)return;if(V.createPending){R.sheet('cv2create','إعادة إرسال الطلب','<p>الطلب السابق لم يتأكد حفظه بعد.</p>'+errorBox('cv2createerr'),R.btn('إغلاق',"RC50.closeSheet('cv2create')",'text')+btn('إعادة الإرسال','submitCreate()'));return;}V.busy=true;
  try{V.setup=await rpc('contest_v2_setup');if(!V.setup.can_create)throw new Error('الإنشاء غير متاح');
  const d=new Date().toISOString().slice(0,10);V.createPending=null;
  R.sheet('cv2create','إنشاء مسابقة صلاة',textInput('cv2name','الاسم','')+textInput('cv2title','العنوان','')+textInput('cv2conditions','الشروط','')+textInput('cv2reward','الجوائز','')+
