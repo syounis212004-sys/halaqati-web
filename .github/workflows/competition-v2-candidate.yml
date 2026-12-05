@@ -26,7 +26,8 @@ jobs:
           "$PY" tools/knowledge/manage.py status
           "$(dirname "$PY")/graphify" query "contest rules ui legacy app Supabase session navigation offline queue" --budget 900
           node .ua/tools/query-graph.mjs impact web-src/src/features/contests/ui.js --limit 8
-          python3 .claude/skills-vendor/verify.py
+          test "$(git hash-object .claude/skills/ponytail/SKILL.md)" = d64edd32265ba21cbf5270158f04e97d96925f27
+          node --test .ua/tools/*.test.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -34,5 +35,5 @@ jobs:
         working-directory: web-src
         run: |
           npm ci
-          node --test scripts/contest-rules.test.mjs
+          node --test scripts/contest-rules.test.mjs scripts/contest-v2*.test.mjs
           npm run build
