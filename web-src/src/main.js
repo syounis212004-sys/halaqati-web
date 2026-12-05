@@ -39,8 +39,10 @@ import './styles/motion.css';
 import './styles/identity.css';
 import './core/motion-system.js';
 import * as contestRules from './features/contests/rules.mjs';
+import * as contestV2Rules from './features/contests/v2-rules.mjs';
 import * as reminderLogic from './features/reminders/schedule.mjs';
 window.ContestRules = contestRules;
+window.ContestV2Rules = contestV2Rules;
 window.ReminderLogic = reminderLogic;
 import * as sessionSchedule from './features/native/session-schedule.mjs';
 window.HalaqatiSessionSchedule = sessionSchedule;
@@ -84,6 +86,7 @@ import rc66ExamsUrl from './features/rc66/exams.js?url';
 import rc85PortalUrl from './features/rc85/portal.js?url';
 import rc86ParityUrl from './features/rc86/parity.js?url';
 import contestsUiUrl from './features/contests/ui.js?url';
+import contestV2UiUrl from './features/contests/v2-ui.js?url';
 import remindersUiUrl from './features/reminders/ui.js?url';
 import contributeUiUrl from './features/contribute/ui.js?url';
 import rc27DataUrl from './features/rc27/data.js?url';
@@ -234,6 +237,7 @@ const BOOT_SCRIPTS = [
   [rc85PortalUrl, 'halaqati-rc85-portal'],
   [rc86ParityUrl, 'halaqati-rc86-parity'],
   [contestsUiUrl, 'halaqati-rc114-contests'],
+  [contestV2UiUrl, 'halaqati-competition-v2'],
   [remindersUiUrl, 'halaqati-rc114-reminders'],
   [contributeUiUrl, 'halaqati-rc114-contribute'],
   [startupRuntimeUrl, 'halaqati-startup-runtime'],
