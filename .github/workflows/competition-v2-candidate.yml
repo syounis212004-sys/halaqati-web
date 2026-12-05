@@ -1,0 +1,38 @@
+name: Competition V2 Web candidate
+on:
+  push:
+    branches: [feature/competitions-engine-v1]
+    paths:
+      - '.github/workflows/competition-v2-candidate.yml'
+      - 'web-src/src/features/contests/**'
+      - 'web-src/scripts/contest-v2*.mjs'
+      - 'web-src/src/main.js'
+      - 'web-src/src/styles/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  graph-and-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Restore pinned Graphify and query relevant source
+        run: |
+          bash tools/knowledge/bootstrap.sh
+          PY="$(cat graphify-out/.graphify_python)"
+          "$PY" tools/knowledge/manage.py status
+          "$(dirname "$PY")/graphify" query "contest rules ui legacy app Supabase session navigation offline queue" --budget 900
+          node .ua/tools/query-graph.mjs impact web-src/src/features/contests/ui.js --limit 8
+          python3 .claude/skills-vendor/verify.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify contest logic and build without deployment
+        working-directory: web-src
+        run: |
+          npm ci
+          node --test scripts/contest-rules.test.mjs
+          npm run build
