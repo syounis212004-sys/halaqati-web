@@ -36,4 +36,6 @@ jobs:
         run: |
           npm ci
           node --test scripts/contest-rules.test.mjs scripts/contest-v2*.test.mjs
+          node --check src/features/contests/v2-ui.js
+          npm run check:legacy
           npm run build
