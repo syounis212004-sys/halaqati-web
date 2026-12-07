@@ -127,8 +127,8 @@
     return out;
   }
 
-  function decodeObservedDuties(id,data){
-    if(data?.version!==1||data.session_id!==id||data.source!=='observed_before_recitation'||!Array.isArray(data.rows))return [];
+  function decodeObservedDuties(id,data,date){
+    if(data?.version!==1||data.session_id!==id||data.session_date!==date||data.source!=='observed_before_recitation'||!Array.isArray(data.rows))return [];
     return data.rows.filter(r=>{
       const d=r?.duty,k=d?.line_keys,p=d?.pages;
       return !!r?.student_id&&!!r?.plan_id&&['hifz','review','sard','tathbit'].includes(r.activity_key)&&d?.kind===r.activity_key&&
@@ -137,23 +137,29 @@
     });
   }
   async function loadObservedDuties(id){
-    const owner=uid(),se=sessionOf(id);
-    R.dutyHistory=null;
-    if(!owner||!canManage()||se?.status!=='closed'||isProgramSession(se)||isLesson(se)||!state.networkVerified||state.offline||!navigator.onLine)return;
+    const owner=uid(),se=sessionOf(id),date=se?.session_date,halaqa=se?.halaqa_id,request={};
+    R.dutyHistory=null;R.dutyHistoryRequest=request;
+    if(!owner||!se||!canManage()||!isHistoricalDutySession(se)||se.activity_data?.archived||isProgramSession(se)||isLesson(se)||state.demo||isLocalSessionId(id)||!state.networkVerified||state.offline||!navigator.onLine)return;
     try{
       const {data,error}=await db.rpc('rc_stability_session_duties',{p_session_id:id});
-      if(!error&&uid()===owner&&sid_(state.sessionView)===sid_(id))R.dutyHistory={owner,id: sid_(id),rows:decodeObservedDuties(sid_(id),data)};
+      if(!error&&R.dutyHistoryRequest===request&&uid()===owner&&canManage()&&sid_(state.sessionView)===sid_(id)&&sessionOf(id)?.session_date===date&&sessionOf(id)?.halaqa_id===halaqa)R.dutyHistory={owner,id:sid_(id),date,halaqa,rows:decodeObservedDuties(sid_(id),data,date)};
     }catch(_e){/* Unknown historical evidence is not reconstructed from mutable plans. */}
+  }
+  function observedDutyLineGroups(keys){
+    const groups=[];
+    for(const k of keys){const [page,line]=k.split(':').map(Number),last=groups.at(-1);if(last&&last.page===page&&last.end+1===line)last.end=line;else groups.push({page,start:line,end:line})}
+    return groups.map(g=>g.page+':'+g.start+(g.start!==g.end?'–'+g.end:'')).join('، ');
   }
   function observedDutyHtml(se,sid){
     const saved=R.dutyHistory;
-    const rows=saved?.owner===uid()&&saved.id===sid_(se.id)&&canManage()&&!state.offline&&state.networkVerified?
+    const rows=saved?.owner===uid()&&saved.id===sid_(se.id)&&saved.date===se.session_date&&saved.halaqa===se.halaqa_id&&canManage()&&!state.offline&&state.networkVerified&&navigator.onLine?
       saved.rows.filter(r=>sid_(r.student_id)===sid_(sid)):[];
     if(!rows.length)return NX.notice('لا توجد لقطة تاريخية مؤكدة للمقرر؛ التسميعات أدناه هي السجل المحفوظ.','info');
-    return rows.map(r=>NX.notice(`المقرر المرصود (${KIND_AR[r.activity_key]}): ${plain(r.duty.pages)} ص · ${r.duty.line_keys.length} سطر · ${r.duty.line_keys[0]} ← ${r.duty.line_keys.at(-1)}`,'info')).join('');
+    return rows.map(r=>NX.notice(`المقرر المرصود (${KIND_AR[r.activity_key]}): ${plain(r.duty.pages)} ص · ${r.duty.line_keys.length} سطر · ${observedDutyLineGroups(r.duty.line_keys)}`,'info')).join('');
   }
 
   // ---------------------------------------------------------------- smart plan (RC27 phases engine twin of PlanSnapshot)
+  NS.historicalDutyHtml=observedDutyHtml;
   function planSnapshots(sid,date){
     const key=sid_(sid)+'|'+date,hit=R.planCache.get(key);if(hit)return hit;
     const P=window.RC27Phases,A=window.RC27PhaseActivities;let out=[];
@@ -352,7 +358,7 @@
         ${quick}
         <span class="nr-chev" aria-label="${open?'طي تفاصيل الطالب':'فتح تفاصيل الطالب'}">${ic('ExpandMore',24)}</span>
       </div>
-      ${!lesson&&latest&&!(open&&!isProgramSession(se)&&planSnapshots(sid,se.session_date).length)?`<div class="nr-latest">${ic('AutoStories',16)}<span>${h(actLabel(latest.activity_type))} · ${h(recRangeText(latest))} · ${plain(latest.pages_count)} ص</span></div>`:''}
+      ${!lesson&&latest&&!(open&&!isHistoricalDutySession(se)&&!isProgramSession(se)&&planSnapshots(sid,se.session_date).length)?`<div class="nr-latest">${ic('AutoStories',16)}<span>${h(actLabel(latest.activity_type))} · ${h(recRangeText(latest))} · ${plain(latest.pages_count)} ص</span></div>`:''}
       ${open?detailHtml(se,st):''}
     </article>`;
   }
@@ -370,7 +376,7 @@
     let plan='';
     if(!lesson){
       if(prog)plan=NX.notice(`جلسة ${h(sesName(se.session_type))} مستقلة عن تقدم خطة الحفظ الأساسية.`,'info');
-      else if(closed)plan=observedDutyHtml(se,sid);
+      else if(isHistoricalDutySession(se))plan=observedDutyHtml(se,sid);
       else {const snaps=planSnapshots(sid,se.session_date);plan=snaps.length?planCardHtml(sid,se,snaps):'';}
     }
 
@@ -393,7 +399,6 @@
 
     let quickActs='';
     if(!lesson){
-      const keys=new Set(closed?[]:planSnapshots(sid,se.session_date).flatMap(s=>s.acts.map(a=>a.key)));
       const acts=(prog?[['tilawah','تلاوة'],['test','اختبار']]:isTathbit(st)?[['tathbit','تثبيت'],['sard','سرد'],['test','اختبار']]:[['new_hifz','حفظ'],['review_near','مراجعة'],['sard','سرد'],['test','اختبار']]).filter(([k])=>matchesSession(se.session_type,k));
       quickActs=`<div class="nr-acts" style="--n:${Math.min(4,acts.length)}">${acts.map(([k,l])=>`<button type="button" class="nx-btn nx-outlined nr-act" ${closed?'disabled':''} onclick="NSR.recite('${h(sid)}','${k}')"><span>${l}</span></button>`).join('')}</div>`;
     }
@@ -491,7 +496,7 @@
     loadSessionRosterData=async function(id){const r=await loadBase.apply(this,arguments);R.rosterFor=sid_(id);await loadObservedDuties(id);return r};
   }
   const closeBase=typeof closeSessionRoster==='function'?closeSessionRoster:null;
-  if(closeBase){closeSessionRoster=function(){R.rosterFor=null;R.sid=null;R.expanded=null;R.dutyHistory=null;return closeBase.apply(this,arguments)}}
+  if(closeBase){closeSessionRoster=function(){R.rosterFor=null;R.sid=null;R.expanded=null;R.dutyHistory=null;R.dutyHistoryRequest=null;return closeBase.apply(this,arguments)}}
 
   NS.load=async function(id){
     if(!loadBase||R.loading)return;
@@ -503,7 +508,7 @@
   NS.reload=async function(){
     const id=R.sid;if(!id)return;
     R.refreshing=true;setHtml('nrTop',topHtml(curSession()));
-    try{await loadSessionRosterData(id);await ensurePlans(studentsOf(curSession()).map(s=>s.id))}catch(e){setMessage('تعذر تحديث بعض تفاصيل الجلسة الآن؛ البيانات المحلية ما زالت متاحة','warning')}
+    try{await loadSessionRosterData(id);if(!isHistoricalDutySession(curSession()))await ensurePlans(studentsOf(curSession()).map(s=>s.id))}catch(e){setMessage('تعذر تحديث بعض تفاصيل الجلسة الآن؛ البيانات المحلية ما زالت متاحة','warning')}
     R.refreshing=false;R.epoch++;refreshAll();
   };
 
@@ -519,8 +524,10 @@
     refreshCard(sid);
     if(R.expanded===sid){
       const se=curSession();
-      const had=planSnapshots(sid,se.session_date).length;
-      ensurePlans([sid]).then(()=>{if(R.expanded===sid&&planSnapshots(sid,se.session_date).length!==had)refreshCard(sid)});
+      if(!isHistoricalDutySession(se)){
+        const had=planSnapshots(sid,se.session_date).length;
+        ensurePlans([sid]).then(()=>{if(R.expanded===sid&&planSnapshots(sid,se.session_date).length!==had)refreshCard(sid)});
+      }
       requestAnimationFrame(()=>{const el=$id('roster_'+sid);if(el&&el.getBoundingClientRect().bottom>innerHeight-20)el.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})});
     }
   };
@@ -824,15 +831,15 @@
   async function openRecitation(sid,seId,type,planId,existingId){
     const se=sessionOf(seId),st=studentOf(sid);if(!se||!st)return;
     if(!rosterOk(seId)){try{await loadSessionRosterData(seId)}catch(_e){}}
-    const program=isProgramSession(se);
-    if(!program)await ensurePlans([sid]);
+    const program=isProgramSession(se),historical=isHistoricalDutySession(se);
+    if(!program&&!historical)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
     const t=canonType(existing?.activity_type||type||defaultType(se,st));
     if(v2Assessment(existing)&&(!existing.selection_data?.tilawah_assessment?.revision||existing._offline||readOfflineQueue().some(op=>op.type==='report'&&op.payload?.rows?.some(row=>row.dbId===existing.id))))return toast('زامن التقييم المحفوظ أولًا قبل تعديله');
     if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
     if(program&&!['tilawah','test'].includes(t))return toast('جلسات البرامج تقبل التلاوة والاختبار فقط');
-    const snap=existing||program?null:snapshotFor(sid,t,se.session_date,planId);
-    const exSnap=existing&&!program?snapshotFor(sid,t,se.session_date,existing.selection_data?.smart_plan_id):null;
+    const snap=existing||program||historical?null:snapshotFor(sid,t,se.session_date,planId);
+    const exSnap=existing&&!program&&!historical?snapshotFor(sid,t,se.session_date,existing.selection_data?.smart_plan_id):null;
     const useSnap=snap||exSnap;
     const assign=existing?null:(useSnap?.act?(useSnap.act.scheduledToday?useSnap.act.assignment:null)||useSnap.act.assignment||useSnap.act.extraAssignment:null);
     const ta=existing?.selection_data?.tilawah_assessment||{};
@@ -917,7 +924,7 @@
     // switching the activity discards the picked range (Android: selectedQuranRange=null, pages=0) unless it came from the plan; re-apply the plan duty when one exists
     D.range=null;D.planId=null;D.planType=null;D.mushaf=null;
     if(!D.existing&&k!=='tilawah'){
-      const se=sessionOf(D.seId),sn=snapshotFor(D.sid,k,se.session_date);
+      const se=sessionOf(D.seId),sn=se&&!isHistoricalDutySession(se)?snapshotFor(D.sid,k,se.session_date):null;
       if(sn){D.planId=sn.plan.id;D.planType=sn.plan.plan_type;const a=sn.act?(sn.act.scheduledToday?sn.act.assignment:null)||sn.act.assignment||sn.act.extraAssignment:null;D.range=rangeFromAssignment(a)}
     }
     drawRec();
