@@ -1,9 +1,9 @@
 {
-  "nodes": 4419,
-  "relationships": 7729,
+  "nodes": 4423,
+  "relationships": 7735,
   "source_files": 398,
   "external_modules": 1,
-  "source_tree": "e0cec7423379a69fc19d84dfbbab39c4386125b3",
+  "source_tree": "cd5681b2a1de5e7d2e8f389fb43008bf652fc2a3",
   "graphify_version": "0.9.121",
   "directed": false,
   "documentation_mode": "CLI extraction; no external semantic API calls",
