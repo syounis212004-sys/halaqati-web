@@ -155,7 +155,7 @@ function offlineUuid(){
 }
 function isUuid(v){return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(v||''))}
 function isLocalSessionId(id){let s=(state.sessions||[]).find(x=>String(x.id)===String(id));return !!s?._offline||String(id||'').startsWith('offline-')||String(id||'').startsWith('offline-se-')}
-function sessionIdForOfflineOp(op){if(!op)return null;if(op.type==='session')return op.localId||op.obj?.id||null;if(op.type==='delete_session')return op.payload?.session_id||null;if(op.type==='attendance'||op.type==='behavior'||op.type==='education')return op.payload?.session_id||null;if(op.type==='report')return op.payload?.sessionId||op.payload?.attendance?.session_id||op.payload?.note?.session_id||null;return null}
+function sessionIdForOfflineOp(op){if(!op)return null;if(op.type==='session')return op.localId||op.obj?.id||null;if(op.type==='delete_session')return op.payload?.session_id||null;if(op.type==='attendance'||op.type==='behavior'||op.type==='education'||op.type==='recitation_marked_note')return op.payload?.session_id||null;if(op.type==='report')return op.payload?.sessionId||op.payload?.attendance?.session_id||op.payload?.note?.session_id||null;return null}
 function normalizeOfflineOperation(op,index=0){
   let now=new Date().toISOString(),status=String(op?.status||'pending');if(!['pending','failed','syncing'].includes(status))status='pending';
   let dedupe=op?.dedupeKey||op?.key||`${op?.type||'op'}:${op?.id||offlineUuid()}`;
@@ -379,7 +379,7 @@ async function applyOfflineOperation(op,map){
 }
 function setOfflineOpState(id,patch){let q=readOfflineQueue().map(x=>x.id===id?normalizeOfflineOperation({...x,...patch}):x);writeOfflineQueue(q);return q.find(x=>x.id===id)}
 function resetFailedOfflineOperations(){let changed=0,q=readOfflineQueue().map(x=>{if(x.status==='failed'&&!x.conflict){changed++;return normalizeOfflineOperation({...x,status:'pending',attempts:0,lastError:''})}return x});writeOfflineQueue(q);toast(changed?'تم تجهيز العمليات الفاشلة لإعادة المحاولة':'التعارضات تحتاج اختيار النسخة المحلية أو نسخة الخادم');syncOfflineQueue()}
-function syncOperationLabel(op){if(typeof masterSyncOperationLabel==='function'){let x=masterSyncOperationLabel(op);if(x)return x}return op.type==='session'?'جلسة':op.type==='delete_session'?'حذف جلسة':op.type==='attendance'?'حضور/غياب':op.type==='behavior'?'سلوك':op.type==='education'?'تقييم تربوي':op.type==='report'?'تسميع وتقرير':'عملية'}
+function syncOperationLabel(op){if(typeof masterSyncOperationLabel==='function'){let x=masterSyncOperationLabel(op);if(x)return x}return op.type==='session'?'جلسة':op.type==='delete_session'?'حذف جلسة':op.type==='attendance'?'حضور/غياب':op.type==='behavior'?'سلوك':op.type==='education'?'تقييم تربوي':op.type==='report'?'تسميع وتقرير':op.type==='recitation_marked_note'?'ملاحظة تسميع معلّم':'عملية'}
 function offlineOperationPriority(op){if(typeof masterOfflinePriority==='function'){let p=masterOfflinePriority(op);if(Number.isFinite(p))return p}return op.type==='session'?40:op.type==='delete_session'?80:op.type==='education'?70:60}
 function renderSyncStatusDialog(){
   let box=$('#syncStatusBody');if(!box)return;let q=readOfflineQueue(),st=syncQueueStats(q),conflicts=q.filter(x=>x.conflict).length;

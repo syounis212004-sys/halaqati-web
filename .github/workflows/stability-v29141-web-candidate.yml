@@ -17,6 +17,7 @@ jobs:
           node-version: '22'
       - working-directory: web-src
         run: |
+          npm ci
           npm run check:legacy
           node --check src/features/native/roster.js
           node --test scripts/stability-candidate.test.mjs scripts/native-sessions.test.mjs scripts/plan-activity-isolation.test.mjs scripts/tilawah-editor.test.mjs scripts/education-outbox.test.mjs

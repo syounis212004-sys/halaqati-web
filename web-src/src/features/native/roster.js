@@ -933,9 +933,14 @@
     if(!old||old._offline||!old.selection_data?.mushaf_marks_v1)return toast('التسميع غير مؤكد محليًا');
     const note=String($id('nrMarkedNote')?.value||'').trim();
     // Keep the complete old row visible; only the note is written to the server.
-    const op=enqueueOffline({type:'recitation_marked_note',key:`marked-note:${ctx.id}`,dedupeKey:`marked-note:${ctx.id}`,
-      payload:{id:ctx.id,session_id:ctx.seId,student_id:ctx.sid,teacher_note:note}});
-    if(!op)return toast('تعذر حفظ طلب التعديل');
+    try{
+      const storageKey=queueKey();if(!storageKey)throw new Error('الحساب غير محدد');
+      localStorage.setItem(storageKey,JSON.stringify(readOfflineQueue()));
+      const op=enqueueOffline({type:'recitation_marked_note',key:`marked-note:${ctx.id}`,dedupeKey:`marked-note:${ctx.id}`,
+        payload:{id:ctx.id,session_id:ctx.seId,student_id:ctx.sid,teacher_note:note}});
+      const persisted=JSON.parse(localStorage.getItem(storageKey)||'[]');
+      if(!op||!persisted.some(x=>x.id===op.id&&x.revision===op.revision))throw new Error('لم يتأكد حفظ الملاحظة على الجهاز؛ لا تغلق الصفحة وأعد المحاولة');
+    }catch(e){return toast(e.message||'تعذر حفظ طلب التعديل')}
     old.teacher_note=note;rememberRoster(ctx.seId);NX.closeDialog('nrMarkedNoteDlg');R.markedNote=null;
     syncSoon();refreshCard(ctx.sid);snack('حُفظ تعديل الملاحظة للمزامنة');
   };
