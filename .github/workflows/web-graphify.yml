@@ -2,7 +2,7 @@ name: Web Graphify knowledge
 on:
   workflow_dispatch:
   push:
-    branches: [chore/web-graphify-knowledge, main]
+    branches: [chore/web-graphify-knowledge, main, fix/stability-v29141-integration]
     paths:
       - 'web-src/**'
       - 'docs/**'
@@ -57,7 +57,7 @@ jobs:
             graphify-out/coverage.json
           if-no-files-found: error
   persist-initial-graph:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/chore/web-graphify-knowledge'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/chore/web-graphify-knowledge' || github.ref == 'refs/heads/fix/stability-v29141-integration')
     needs: knowledge
     runs-on: ubuntu-latest
     permissions:
@@ -65,16 +65,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: chore/web-graphify-knowledge
+          ref: ${{ github.sha }}
       - name: Require original source revision
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/download-artifact@v4
         with:
           name: web-graphify-portable
           path: graphify-out
-      - name: Persist verified graph on setup branch only
+      - name: Persist verified graph on allowed branch only
         run: |
           git add graphify-out/graph.json graphify-out/manifest.json graphify-out/coverage.json
           if git diff --cached --quiet; then exit 0; fi
           git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "chore: persist verified Web Graphify index"
-          git push origin HEAD:chore/web-graphify-knowledge
+          case "$GITHUB_REF" in
+            refs/heads/chore/web-graphify-knowledge|refs/heads/fix/stability-v29141-integration) ;;
+            *) exit 1 ;;
+          esac
+          test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          git push origin "HEAD:$GITHUB_REF"

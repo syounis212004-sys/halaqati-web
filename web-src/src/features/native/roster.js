@@ -127,6 +127,32 @@
     return out;
   }
 
+  function decodeObservedDuties(id,data){
+    if(data?.version!==1||data.session_id!==id||data.source!=='observed_before_recitation'||!Array.isArray(data.rows))return [];
+    return data.rows.filter(r=>{
+      const d=r?.duty,k=d?.line_keys,p=d?.pages;
+      return !!r?.student_id&&!!r?.plan_id&&['hifz','review','sard','tathbit'].includes(r.activity_key)&&d?.kind===r.activity_key&&
+        typeof p==='number'&&Number.isFinite(p)&&p>0&&p<=604&&Array.isArray(k)&&k.length>0&&k.length<=9060&&
+        Math.abs(p-k.length/15)<=.01&&new Set(k).size===k.length&&k.every(x=>typeof x==='string'&&/^[1-9][0-9]{0,2}:([1-9]|1[0-5])$/.test(x)&&Number(x.split(':')[0])<=604);
+    });
+  }
+  async function loadObservedDuties(id){
+    const owner=uid(),se=sessionOf(id);
+    R.dutyHistory=null;
+    if(!owner||!canManage()||se?.status!=='closed'||isProgramSession(se)||isLesson(se)||!state.networkVerified||state.offline||!navigator.onLine)return;
+    try{
+      const {data,error}=await db.rpc('rc_stability_session_duties',{p_session_id:id});
+      if(!error&&uid()===owner&&sid_(state.sessionView)===sid_(id))R.dutyHistory={owner,id: sid_(id),rows:decodeObservedDuties(sid_(id),data)};
+    }catch(_e){/* Unknown historical evidence is not reconstructed from mutable plans. */}
+  }
+  function observedDutyHtml(se,sid){
+    const saved=R.dutyHistory;
+    const rows=saved?.owner===uid()&&saved.id===sid_(se.id)&&canManage()&&!state.offline&&state.networkVerified?
+      saved.rows.filter(r=>sid_(r.student_id)===sid_(sid)):[];
+    if(!rows.length)return NX.notice('لا توجد لقطة تاريخية مؤكدة للمقرر؛ التسميعات أدناه هي السجل المحفوظ.','info');
+    return rows.map(r=>NX.notice(`المقرر المرصود (${KIND_AR[r.activity_key]}): ${plain(r.duty.pages)} ص · ${r.duty.line_keys.length} سطر · ${r.duty.line_keys[0]} ← ${r.duty.line_keys.at(-1)}`,'info')).join('');
+  }
+
   // ---------------------------------------------------------------- smart plan (RC27 phases engine twin of PlanSnapshot)
   function planSnapshots(sid,date){
     const key=sid_(sid)+'|'+date,hit=R.planCache.get(key);if(hit)return hit;
@@ -343,8 +369,9 @@
 
     let plan='';
     if(!lesson){
-      const snaps=planSnapshots(sid,se.session_date);
-      plan=prog?NX.notice(`جلسة ${h(sesName(se.session_type))} مستقلة عن تقدم خطة الحفظ الأساسية.`,'info'):(snaps.length?planCardHtml(sid,se,snaps):'');
+      if(prog)plan=NX.notice(`جلسة ${h(sesName(se.session_type))} مستقلة عن تقدم خطة الحفظ الأساسية.`,'info');
+      else if(closed)plan=observedDutyHtml(se,sid);
+      else {const snaps=planSnapshots(sid,se.session_date);plan=snaps.length?planCardHtml(sid,se,snaps):'';}
     }
 
     let recRows='';
@@ -366,7 +393,7 @@
 
     let quickActs='';
     if(!lesson){
-      const keys=new Set(planSnapshots(sid,se.session_date).flatMap(s=>s.acts.map(a=>a.key)));
+      const keys=new Set(closed?[]:planSnapshots(sid,se.session_date).flatMap(s=>s.acts.map(a=>a.key)));
       const acts=(prog?[['tilawah','تلاوة'],['test','اختبار']]:isTathbit(st)?[['tathbit','تثبيت'],['sard','سرد'],['test','اختبار']]:[['new_hifz','حفظ'],['review_near','مراجعة'],['sard','سرد'],['test','اختبار']]).filter(([k])=>matchesSession(se.session_type,k));
       quickActs=`<div class="nr-acts" style="--n:${Math.min(4,acts.length)}">${acts.map(([k,l])=>`<button type="button" class="nx-btn nx-outlined nr-act" ${closed?'disabled':''} onclick="NSR.recite('${h(sid)}','${k}')"><span>${l}</span></button>`).join('')}</div>`;
     }
@@ -461,10 +488,10 @@
   // ---------------------------------------------------------------- loading / reload
   const loadBase=typeof loadSessionRosterData==='function'?loadSessionRosterData:null;
   if(loadBase){
-    loadSessionRosterData=async function(id){const r=await loadBase.apply(this,arguments);R.rosterFor=sid_(id);return r};
+    loadSessionRosterData=async function(id){const r=await loadBase.apply(this,arguments);R.rosterFor=sid_(id);await loadObservedDuties(id);return r};
   }
   const closeBase=typeof closeSessionRoster==='function'?closeSessionRoster:null;
-  if(closeBase){closeSessionRoster=function(){R.rosterFor=null;R.sid=null;R.expanded=null;return closeBase.apply(this,arguments)}}
+  if(closeBase){closeSessionRoster=function(){R.rosterFor=null;R.sid=null;R.expanded=null;R.dutyHistory=null;return closeBase.apply(this,arguments)}}
 
   NS.load=async function(id){
     if(!loadBase||R.loading)return;
