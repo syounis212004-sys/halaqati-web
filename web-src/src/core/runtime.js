@@ -348,17 +348,23 @@ function saveReportOffline(payload){
   let sid=payload.studentId,seId=payload.sessionId;prepareSessionForOfflineWork(seId);
   payload=cloneJson(payload);payload.rows=(payload.rows||[]).map(rr=>({...rr,dbId:isUuid(rr.dbId)?rr.dbId:offlineUuid()}));
   let at={id:rosterAttendance(sid)?.id||offlineUuid(),...payload.attendance,_offline:true},nt={id:rosterNote(sid)?.id||offlineUuid(),...payload.note,_offline:true};let oldA=rosterAttendance(sid),oldN=rosterNote(sid);if(oldA)Object.assign(oldA,at);else state.sessionRoster.attendance.push(at);if(oldN)Object.assign(oldN,nt);else state.sessionRoster.notes.push(nt);
-  state.sessionRoster.recitations=state.sessionRoster.recitations.filter(x=>x.student_id!==sid);payload.rows.forEach(rr=>state.sessionRoster.recitations.push({id:rr.dbId,...decorateRecForOffline(rr.data),_offline:true}));
+  state.sessionRoster.recitations=state.sessionRoster.recitations.filter(x=>x.student_id!==sid);payload.rows.forEach(rr=>state.sessionRoster.recitations.push(rr.preserveExistingMushaf?{...rr.data,id:rr.dbId}:{id:rr.dbId,...decorateRecForOffline(rr.data),_offline:true}));
   enqueueOffline({type:'report',key:`report:${seId}:${sid}`,dedupeKey:`report:${seId}:${sid}`,payload});rememberRoster(seId);window.dispatchEvent(new CustomEvent('halaqati:reportchange',{detail:payload}));toast('تم حفظ التقرير محلياً وسيُرفع تلقائياً')
 }
 async function syncReportPayload(p,map){
   let seId=await ensureSyncSessionExists(p.sessionId,map),attendance={...p.attendance,session_id:seId},note={...p.note,session_id:seId};
   let a=await db.from('attendance_records').upsert(attendance,{onConflict:'session_id,student_id'});if(a.error)throw a.error;let n=await db.from('student_daily_notes').upsert(note,{onConflict:'session_id,student_id'});if(n.error)throw n.error;
-  let kept=(await Promise.all((p.rows||[]).map(async rr=>{let d={...rr.data,session_id:seId};d.input_method=normalizeRecitationInputMethod(d.input_method,d);let rid=isUuid(rr.dbId)?rr.dbId:null;if(rr.preserveExistingV2&&rid&&Number(d.selection_data?.tilawah_assessment?.version)===2)return rid;if(rid){d.id=rid;let r=await db.from('recitation_entries').upsert(d,{onConflict:'id'}).select('id').single();if(r.error)throw r.error;return r.data?.id||rid}let r=await db.from('recitation_entries').insert(d).select('id').single();if(r.error)throw r.error;return r.data?.id||null}))).filter(Boolean);
+  let kept=(await Promise.all((p.rows||[]).map(async rr=>{let d={...rr.data,session_id:seId};d.input_method=normalizeRecitationInputMethod(d.input_method,d);let rid=isUuid(rr.dbId)?rr.dbId:null;if(rr.preserveExistingMushaf&&rid)return rid;if(rr.preserveExistingV2&&rid&&Number(d.selection_data?.tilawah_assessment?.version)===2)return rid;if(rid){d.id=rid;let r=await db.from('recitation_entries').upsert(d,{onConflict:'id'}).select('id').single();if(r.error)throw r.error;return r.data?.id||rid}let r=await db.from('recitation_entries').insert(d).select('id').single();if(r.error)throw r.error;return r.data?.id||null}))).filter(Boolean);
   let removed=(p.existingRecIds||[]).filter(id=>isUuid(id)&&!kept.includes(id));if(removed.length){let r=await db.from('recitation_entries').delete().in('id',removed);if(r.error)throw r.error}
   if(typeof emitDailyReportNotification==='function')queueDeferredSyncNotification(()=>emitDailyReportNotification({...p,sessionId:seId}))
 }
 async function applyOfflineOperation(op,map){
+  if(op.type==='recitation_marked_note'){
+    const p=op.payload,seId=resolveSessionId(p.session_id,map);
+    if(!isUuid(p.id))throw new Error('معرف التسميع غير صالح');
+    const r=await db.from('recitation_entries').update({teacher_note:p.teacher_note}).eq('id',p.id).eq('student_id',p.student_id).eq('session_id',seId).select('id').single();
+    if(r.error)throw r.error;if(r.data?.id!==p.id)throw new Error('لم يؤكد الخادم تعديل الملاحظة');return;
+  }
   if((op.type==='master_upsert'||op.type==='master_delete')&&typeof applyMasterOfflineOperation==='function')return await applyMasterOfflineOperation(op,map);
   if(op.type==='session'){
     let obj={...op.obj};delete obj._offline;if(isUuid(op.localId))obj.id=op.localId;else delete obj.id;

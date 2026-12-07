@@ -607,6 +607,11 @@
   /** mirrors the row->data mapping + decorations of the legacy submit handler */
   function finishRow(se,sid,data,dbId,preserveExisting=false){
     const sd=data.selection_data||{};
+    const original=dbId?recsOf(sid).find(x=>sid_(x.id)===sid_(dbId)):null;
+    // A confirmed Android mark revision must not be rewritten when a different
+    // row in the same daily report is edited by this older mark editor.
+    if(preserveExisting&&original&&!original._offline&&original.selection_data?.mushaf_marks_v1)
+      return {dbId,data:cloneJson(original),preserveExistingMushaf:true};
     if(preserveExisting&&v2Assessment(data)&&dbId)return {dbId,data:window.rc27AfterDecorate?window.rc27AfterDecorate(data):data,preserveExistingV2:true};
     const fake={dataset:{dbId:dbId||'',tilawah:JSON.stringify(sd.tilawah_assessment||null)}};
     if(!isProgramSession(se)&&!sd.smart_plan_id&&typeof window.halaqatiResolveSmartPlanForRecitation==='function'){
@@ -800,7 +805,18 @@
     const program=isProgramSession(se);
     if(!program)await ensurePlans([sid]);
     const existing=existingId?recsOf(sid).find(r=>sid_(r.id)===sid_(existingId)):null;
-    const t=canonType(existing?.activity_type||type||defaultType(se,st));
+    if(existing?.selection_data?.mushaf_marks_v1){
+      const original=existing;
+      if(original._offline)return toast('زامن التسميع المحفوظ قبل تعديله');
+      // This web editor does not implement the Android word-mark revision protocol.
+      // Preserve range, type, score and marks; permit a note-only edit.
+      NX.dialog('nrMarkedNoteDlg','ملاحظة التسميع المحفوظ',NX.notice('علامات المصحف محفوظة كما هي. تعديل النطاق والعلامات متاح من Android.','info')+
+        NX.field('ملاحظة المحفظ',{html:`<textarea id="nrMarkedNote" rows="4">${h(original.teacher_note||'')}</textarea>`}),
+        {cls:'nr-dlg-mid',footer:NX.btn('حفظ الملاحظة',{onclick:"NSR.saveMarkedNote()"} )});
+      R.markedNote={sid,seId,id:original.id,account:uid()};
+      return;
+    }
+    const t=existing?.activity_type||canonType(type||defaultType(se,st));
     if(v2Assessment(existing)&&(!existing.selection_data?.tilawah_assessment?.revision||existing._offline||readOfflineQueue().some(op=>op.type==='report'&&op.payload?.rows?.some(row=>row.dbId===existing.id))))return toast('زامن التقييم المحفوظ أولًا قبل تعديله');
     if(!existing&&!matchesSession(se.session_type,t))return toast('نوع التسميع لا يطابق نوع الجلسة');
     if(program&&!['tilawah','test'].includes(t))return toast('جلسات البرامج تقبل التلاوة والاختبار فقط');
@@ -909,6 +925,20 @@
   NS.tlCnt=function(key,delta){const a=R.rec.tl;a[key]=Math.max(0,a[key]+delta);drawRec()};
   NS.tlIssue=function(k){const s=R.rec.tl.issues;s.has(k)?s.delete(k):s.add(k);drawRec()};
   NS.delFromDlg=function(){const D=R.rec;if(!D?.existing)return;NX.closeDialog('nrRecDlg');NS.delRec(D.sid,D.existing.id)};
+
+  NS.saveMarkedNote=function(){
+    const ctx=R.markedNote,se=ctx&&sessionOf(ctx.seId);
+    if(!ctx||ctx.account!==uid()||!canManage()||se?.status!=='open')return toast('تغير الحساب أو حالة الجلسة');
+    const old=recsOf(ctx.sid).find(x=>sid_(x.id)===sid_(ctx.id));
+    if(!old||old._offline||!old.selection_data?.mushaf_marks_v1)return toast('التسميع غير مؤكد محليًا');
+    const note=String($id('nrMarkedNote')?.value||'').trim();
+    // Keep the complete old row visible; only the note is written to the server.
+    const op=enqueueOffline({type:'recitation_marked_note',key:`marked-note:${ctx.id}`,dedupeKey:`marked-note:${ctx.id}`,
+      payload:{id:ctx.id,session_id:ctx.seId,student_id:ctx.sid,teacher_note:note}});
+    if(!op)return toast('تعذر حفظ طلب التعديل');
+    old.teacher_note=note;rememberRoster(ctx.seId);NX.closeDialog('nrMarkedNoteDlg');R.markedNote=null;
+    syncSoon();refreshCard(ctx.sid);snack('حُفظ تعديل الملاحظة للمزامنة');
+  };
 
   NS.saveRec=function(){
     const D=R.rec;if(!D||D.saving)return;
