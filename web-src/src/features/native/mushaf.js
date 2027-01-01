@@ -245,31 +245,68 @@
     }
 
     function closeKinds() { var k = pageEl.querySelector('.hm-kinds'); if (k) k.remove(); }
+    function lensContext(el) {
+      var id = el.getAttribute('data-wid'), page = session.getState().page, rawText = (el.getAttribute('aria-label') || el.textContent || '').split(' — ')[0];
+      var existing = opts.tilawah ? opts.tilawah.rows().filter(function (x) { return x.word_id === id && x.page === page; }) : [];
+      return {
+        id: id,
+        el: el,
+        wordText: rawText,
+        page: page,
+        tilawahMode: !!opts.tilawah,
+        markType: ui.type,
+        categories: opts.tilawah ? opts.tilawah.categories : null,
+        selectedCategory: ui.tilawahCategory,
+        existingMarks: existing,
+        applyKind: function (kind) {
+          if (opts.tilawah) {
+            var cat = (kind === 'harakah' || kind === 'word') && opts.tilawah.categories && Object.hasOwn(opts.tilawah.categories, kind) ? kind : ui.tilawahCategory;
+            var sel = container.querySelector('.hm-tilawah-category select');
+            if (sel && cat) { sel.value = cat; ui.tilawahCategory = cat; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+            return changeTilawah([id], false);
+          }
+          applyResult(session.markWord(id, ui.type, { page: page, kind: kind }), 'تم وضع علامة ' + NAME[ui.type]);
+        },
+        applyTilawah: function (cat, erase) {
+          if (!opts.tilawah) return false;
+          var sel = container.querySelector('.hm-tilawah-category select');
+          if (sel && cat) { sel.value = cat; ui.tilawahCategory = cat; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+          return changeTilawah([id], !!erase);
+        }
+      };
+    }
     function openKinds(el) {
       closeKinds();
-      var id = el.getAttribute('data-wid'), r = el.getBoundingClientRect(), p = pageEl.getBoundingClientRect(), box = document.createElement('div');
-      box.className = 'hm-kinds'; box.setAttribute('role', 'menu');
-      box.innerHTML = KINDS.map(function (k) { return '<button type="button" role="menuitem" data-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('');
-      box.style.top = Math.max(0, r.top - p.top - 56) + 'px';
-      box.style.insetInlineStart = Math.min(Math.max(0, p.right - r.right), p.width - 230) + 'px';
+      var ctx = lensContext(el), r = el.getBoundingClientRect(), p = pageEl.getBoundingClientRect(), box = document.createElement('div');
+      box.className = 'hm-kinds p3-kinds'; box.setAttribute('role', 'menu'); box.setAttribute('aria-label', 'خيارات تعليم الكلمة');
+      box.innerHTML = KINDS.map(function (k) { return '<button type="button" role="menuitem" data-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('') +
+        (root.HalaqatiP3UI && root.HalaqatiP3UI.openWordLens ? '<button type="button" role="menuitem" class="p3-lens-trigger" data-lens="1" aria-label="عدسة الكلمة">عدسة</button>' : '');
+      var top = r.top - p.top - 58;
+      if (top < 6) top = Math.min(p.height - 62, r.bottom - p.top + 8);
+      box.style.top = Math.max(4, top) + 'px';
+      box.style.left = Math.min(Math.max(6, (r.left + r.width / 2) - p.left - 115), Math.max(6, p.width - 256)) + 'px';
       box.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-kind]'); if (!b) return;
-        applyResult(session.markWord(id, ui.type, { page: session.getState().page, kind: b.getAttribute('data-kind') }), 'تم وضع علامة ' + NAME[ui.type]);
-        closeKinds();
+        var b = e.target.closest('button'); if (!b) return;
+        if (b.hasAttribute('data-lens')) { closeKinds(); root.HalaqatiP3UI.openWordLens(ctx); return; }
+        if (b.hasAttribute('data-kind')) { ctx.applyKind(b.getAttribute('data-kind')); closeKinds(); }
       });
       pageEl.appendChild(box);
       var f = box.querySelector('button'); if (f) f.focus();
     }
 
-    // ---- pointer: tap, long press, drag span
+    // ---- pointer: tap, long press, drag span (word kinds + full Word Lens work in both Hifz and Tilawah)
     linesEl.addEventListener('pointerdown', function (e) {
       var w = e.target.closest && e.target.closest('.hm-word'); if (!w) return;
       if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
       clearTimeout(ui.pressTimer); closeKinds();
       var id = w.getAttribute('data-wid');
       ui.drag = { x: e.clientX, y: e.clientY, t: Date.now(), anchor: id, current: id, moved: false, long: false };
-      if (ui.tool === 'tap') {if(!opts.tilawah)ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 450);}
+      if (ui.tool === 'tap') { ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 420); }
       else { try { linesEl.setPointerCapture(e.pointerId); } catch (_e) {} previewSpan([id]); }
+    });
+    linesEl.addEventListener('dblclick', function (e) {
+      var w = e.target.closest && e.target.closest('.hm-word'); if (!w) return;
+      if (root.HalaqatiP3UI && root.HalaqatiP3UI.openWordLens) { e.stopPropagation(); closeKinds(); root.HalaqatiP3UI.openWordLens(lensContext(w)); }
     });
     linesEl.addEventListener('pointermove', function (e) {
       var d = ui.drag; if (!d) return;

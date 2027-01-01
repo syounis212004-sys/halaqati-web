@@ -39,11 +39,14 @@ import './styles/motion.css';
 import './styles/identity.css';
 import './styles/phase1.css';
 import './styles/phase2.css';
+import './styles/phase3.css';
 import './core/motion-system.js';
 import * as phase1Contracts from './features/phase1/contracts.mjs';
 window.HalaqatiPhase1 = Object.freeze(phase1Contracts);
 import * as phase2Contracts from './features/phase2/contracts.mjs';
 window.HalaqatiPhase2 = Object.freeze(phase2Contracts);
+import * as phase3Contracts from './features/phase3/contracts.mjs';
+window.HalaqatiPhase3 = Object.freeze(phase3Contracts);
 import * as contestRules from './features/contests/rules.mjs';
 import * as reminderLogic from './features/reminders/schedule.mjs';
 window.ContestRules = contestRules;
@@ -94,6 +97,7 @@ import remindersUiUrl from './features/reminders/ui.js?url';
 import contributeUiUrl from './features/contribute/ui.js?url';
 import phase1UiUrl from './features/phase1/ui.js?url';
 import phase2UiUrl from './features/phase2/ui.js?url';
+import phase3UiUrl from './features/phase3/ui.js?url';
 import rc27DataUrl from './features/rc27/data.js?url';
 import sessionServerUrl from './features/sessions/server.js?url';
 import coreRuntimeUrl from './core/runtime.js?url';
@@ -242,6 +246,7 @@ const BOOT_SCRIPTS = [
   [rc85PortalUrl, 'halaqati-rc85-portal'],
   [phase1UiUrl, 'halaqati-phase1-ui'],
   [phase2UiUrl, 'halaqati-phase2-ui'],
+  [phase3UiUrl, 'halaqati-phase3-ui'],
   [rc86ParityUrl, 'halaqati-rc86-parity'],
   [contestsUiUrl, 'halaqati-rc114-contests'],
   [remindersUiUrl, 'halaqati-rc114-reminders'],

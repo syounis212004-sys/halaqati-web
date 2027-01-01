@@ -482,6 +482,15 @@
   }
 
   function showWordLens(wordEl) {
+    if (window.HalaqatiP3UI?.openWordLens) {
+      closeWordLens(false);
+      return window.HalaqatiP3UI.openWordLens({
+        id: wordEl.getAttribute('data-wid') || '',
+        el: wordEl,
+        wordText: (wordEl.getAttribute('aria-label') || wordEl.textContent || 'كلمة').split(' — ')[0],
+        tilawahMode: Boolean(document.querySelector('.hm-tilawah-category')),
+      });
+    }
     closeWordLens(false);
     lensTriggerEl = wordEl;
     const label = wordEl.getAttribute('aria-label') || wordEl.textContent || 'كلمة';
