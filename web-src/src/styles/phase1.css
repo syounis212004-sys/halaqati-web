@@ -1,0 +1,379 @@
+/* Halaqati Web — Phase 1 styles (Emerald/Gold identity, Cairo RTL, 4px/8px grid, compositor-only motion) */
+:root {
+  --p1-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --p1-space-1: 4px;
+  --p1-space-2: 8px;
+  --p1-space-3: 12px;
+  --p1-space-4: 16px;
+  --p1-space-6: 24px;
+  --p1-radius-card: 16px;
+  --p1-radius-control: 12px;
+  --p1-radius-pill: 999px;
+  --p1-gold: #c9972c;
+}
+
+.p1-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-3);
+}
+
+.p1-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-4);
+  min-width: 0;
+}
+
+.p1-student-home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-4);
+  max-width: 960px;
+  margin-inline: auto;
+  padding-block: var(--p1-space-2) var(--p1-space-6);
+}
+
+.p1-student-hero {
+  display: flex;
+  align-items: center;
+  gap: var(--p1-space-4);
+  padding: var(--p1-space-4);
+  border-radius: var(--p1-radius-card);
+  background: linear-gradient(135deg, var(--primary, #0b5d4f) 0%, #117562 100%);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.p1-avatar-wrap {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+}
+
+.p1-avatar-img,
+.p1-avatar-fallback {
+  width: 72px;
+  height: 72px;
+  border-radius: var(--p1-radius-pill);
+  object-fit: cover;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-weight: 700;
+  font-size: 26px;
+}
+
+.p1-avatar-btn {
+  position: absolute;
+  inset-block-end: -4px;
+  inset-inline-start: -4px;
+  min-width: 32px;
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--p1-radius-pill);
+  border: 2px solid #fff;
+  background: var(--p1-gold);
+  color: #16241f;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 140ms var(--p1-ease-out);
+}
+
+.p1-avatar-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.p1-avatar-btn:active {
+  transform: scale(0.94);
+}
+
+.p1-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.p1-hero-copy h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.p1-hero-meta {
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.92;
+  overflow-wrap: anywhere;
+}
+
+.p1-hero-phrase {
+  font-size: 12px;
+  line-height: 1.55;
+  opacity: 0.85;
+  margin-block-start: var(--p1-space-1);
+}
+
+.p1-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--p1-space-3);
+}
+
+.p1-kpi {
+  background: var(--card, var(--surface, #fff));
+  border: 1px solid var(--border, rgba(11, 93, 79, 0.14));
+  border-radius: var(--p1-radius-card);
+  padding: var(--p1-space-3) var(--p1-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-1);
+  min-width: 0;
+}
+
+.p1-kpi-label {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted, #556b64);
+}
+
+.p1-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #132620);
+}
+
+.p1-kpi-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted, #556b64);
+}
+
+.p1-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--p1-space-2);
+  align-items: center;
+}
+
+.p1-btn-press {
+  transition: transform 140ms var(--p1-ease-out), opacity 160ms ease;
+}
+
+.p1-btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Teacher Grading Rules grid */
+.p1-rules-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--p1-space-2);
+}
+
+.p1-rules-tab {
+  min-height: 44px;
+  padding: var(--p1-space-2) var(--p1-space-4);
+  border-radius: var(--p1-radius-pill);
+  border: 1px solid var(--border, rgba(11, 93, 79, 0.18));
+  background: transparent;
+  color: var(--text, #132620);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 140ms var(--p1-ease-out), background-color 160ms ease, color 160ms ease;
+}
+
+.p1-rules-tab[aria-selected="true"] {
+  background: var(--primary, #0b5d4f);
+  color: #fff;
+  border-color: var(--primary, #0b5d4f);
+}
+
+.p1-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--p1-space-3);
+}
+
+.p1-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-1);
+  min-width: 0;
+}
+
+.p1-field label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text, #132620);
+}
+
+.p1-field input {
+  min-height: 44px;
+  padding: var(--p1-space-2) var(--p1-space-3);
+  border-radius: var(--p1-radius-control);
+  border: 1px solid var(--border, rgba(11, 93, 79, 0.24));
+  background: var(--card, #fff);
+  color: var(--text, #132620);
+  font-family: inherit;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.p1-field input:focus-visible,
+.p1-rules-tab:focus-visible,
+.p1-avatar-btn:focus-visible {
+  outline: 2px solid var(--primary, #0b5d4f);
+  outline-offset: 2px;
+}
+
+.p1-tier-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: var(--p1-space-2);
+  padding: var(--p1-space-3);
+  border-radius: var(--p1-radius-control);
+  background: rgba(11, 93, 79, 0.06);
+}
+
+.p1-tier-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.p1-tier-item b {
+  font-size: 13px;
+  color: var(--text, #132620);
+}
+
+.p1-tier-item small {
+  font-size: 12px;
+  color: var(--muted, #556b64);
+}
+
+/* Multi-guardian linked rows */
+.p1-glist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p1-space-2);
+}
+
+.p1-grow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--p1-space-3);
+  padding: var(--p1-space-3);
+  border: 1px solid var(--border, rgba(11, 93, 79, 0.16));
+  border-radius: var(--p1-radius-control);
+  background: var(--card, #fff);
+}
+
+.p1-gmeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.p1-gmeta b {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.p1-gmeta small {
+  font-size: 12px;
+  color: var(--muted, #556b64);
+  overflow-wrap: anywhere;
+}
+
+.p1-gbadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--p1-space-2);
+  border-radius: var(--p1-radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(11, 93, 79, 0.12);
+  color: var(--primary, #0b5d4f);
+}
+
+.p1-gacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--p1-space-1);
+  flex-shrink: 0;
+}
+
+/* Danger card for self-delete */
+.p1-danger-card {
+  border-color: rgba(180, 35, 24, 0.28) !important;
+}
+
+.p1-danger-note {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted, #556b64);
+  margin: 0;
+}
+
+.p1-enter {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 220ms var(--p1-ease-out), transform 220ms var(--p1-ease-out);
+}
+
+@starting-style {
+  .p1-enter {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .p1-rules-tab:hover:not([aria-selected="true"]) {
+    background: rgba(11, 93, 79, 0.08);
+  }
+  .p1-avatar-btn:hover {
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p1-enter {
+    transform: none;
+    transition: opacity 150ms ease;
+  }
+  .p1-btn-press,
+  .p1-rules-tab,
+  .p1-avatar-btn {
+    transition: opacity 150ms ease, background-color 150ms ease;
+  }
+  .p1-btn-press:active:not(:disabled),
+  .p1-avatar-btn:active,
+  .p1-avatar-btn:hover {
+    transform: none;
+  }
+}

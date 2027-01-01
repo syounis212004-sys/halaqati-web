@@ -307,7 +307,7 @@ async function boot(user=null){
 }
 async function clearLocalStudentData(uid){
   // Sign-out must not leave the account's downloaded student data in the browser. Unsynced operations stay (same owner id).
-  try{if(uid){localStorage.removeItem(`halaqati_v214_cache_${uid}`);localStorage.removeItem(`halaqati_roster_cache_at_${uid}`);localStorage.removeItem(`halaqati_full_load_${uid}`)}}catch(e){}
+  try{if(uid){localStorage.removeItem(`halaqati_v214_cache_${uid}`);localStorage.removeItem(`halaqati_roster_cache_at_${uid}`);localStorage.removeItem(`halaqati_full_load_${uid}`);localStorage.removeItem(`halaqati_p1_${uid}_student_home`)}}catch(e){}
   try{if(typeof legacyCacheKey==='function'){const k=legacyCacheKey();if(k)localStorage.removeItem(k)}}catch(e){}
   try{if(uid)await Promise.race([HalaqatiSwr.purge(uid),sleep(1200)])}catch(e){}
   try{const s=window.HalaqatiOfflineStore;if(uid&&s?.clearSnapshot)await Promise.race([s.clearSnapshot(uid),sleep(1200)])}catch(e){}
@@ -321,6 +321,16 @@ async function loadAll(forceNetwork=false){
   let online=forceNetwork?true:await internetReachable();
   if(!online){if(restoreSnapshot()){state.pendingSync=readOfflineQueue().length;applySavedTheme();updateSyncBadge();return}state.offline=true;updateSyncBadge();return}
   state.networkVerified=true;state.offline=false;
+  if(state.profile?.role==='student'){
+    let sr;
+    try{sr=await withTimeout(Promise.all([db.from('announcements').select('*').order('pinned',{ascending:false}).order('publish_at',{ascending:false}).limit(80),db.from('forum_posts').select('*').order('pinned',{ascending:false}).order('created_at',{ascending:false}).limit(80),db.from('forum_comments').select('*').order('created_at').limit(200),db.from('app_settings').select('*').eq('id',1).single()]),15000,'student load timeout')}catch(e){state.networkVerified=false;state.offline=true;if(restoreSnapshot()){updateSyncBadge();return}throw e}
+    state.halaqas=[];state.students=[];state.sessions=[];state.goals=[];state.monthly=[];state.leaderDaily=[];state.leaderMonthly=[];state.dailySummary=[];state.categories=[];state.halaqaTeachers=[];state.users=[];
+    [state.announcements,state.forum,state.comments]=sr.slice(0,3).map(x=>x.data||[]);
+    state.settings=sr[3]?.data||null;
+    if(window.HalaqatiP1UI?.loadStudentHome)await window.HalaqatiP1UI.loadStudentHome(forceNetwork);
+    applySavedTheme();state.pendingSync=readOfflineQueue().length;cacheSnapshot();updateSyncBadge();
+    return;
+  }
   let queries=[db.from('halaqas').select('*').order('created_at'),pageAll(()=>db.from('students').select('*').order('full_name').order('id'),100),db.from('sessions').select('*').order('session_date',{ascending:false}).limit(120),db.from('announcements').select('*').order('pinned',{ascending:false}).order('publish_at',{ascending:false}).limit(80),db.from('student_goals').select('*').gte('period_end',monthStart()).limit(200),pageAll(()=>db.from('monthly_student_stats').select('*').gte('month_start',monthStart()).order('student_id').order('month_start')),pageAll(()=>db.from('leaderboard_daily').select('*').eq('period_date',today()).order('student_id')),pageAll(()=>db.from('leaderboard_monthly').select('*').gte('month_start',monthStart()).order('month_start').order('student_id')),db.from('daily_student_summary').select('*').eq('session_date',today()).limit(200),db.from('forum_posts').select('*').order('pinned',{ascending:false}).order('created_at',{ascending:false}).limit(80),db.from('forum_comments').select('*').order('created_at').limit(500),db.from('app_settings').select('*').eq('id',1).single(),db.from('student_categories').select('*').order('min_age',{ascending:true,nullsFirst:false}).order('name'),db.from('halaqa_teachers').select('*')];if(roleCanAdmin())queries.push(db.from('profiles').select('id,full_name,email,phone,role,requested_role,approval_status,active,approved_at,rejection_reason,created_at,frozen,avatar_path').order('created_at',{ascending:false}).order('id'));
   let r;
   try{r=await withTimeout(Promise.all(queries),20000,'load timeout')}catch(e){state.networkVerified=false;state.offline=true;if(restoreSnapshot()){updateSyncBadge();return}throw e}

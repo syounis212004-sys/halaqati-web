@@ -151,7 +151,7 @@ window.halaqasPage=function(){
   setTitle(isOwner()?'إدارة الحلقات والفئات':'الحلقات والفئات');
   if(!roleCanManage())return `<div class="ngm">${NX.empty('لا توجد حلقات متاحة.',{icon:'Groups'})}</div>`;
   loadMem(false);
-  const admin=isOwner(),all=state.halaqas||[];
+  const admin=isOwner(),canCreate=admin||(window.HalaqatiPhase1?window.HalaqatiPhase1.canCreateHalaqa(state.profile):false),all=state.halaqas||[];
   const hasArch=admin&&all.some(isArch);
   if(!hasArch)HQ.arch=false;
   const vis=all.filter(x=>HQ.arch?isArch(x):!isArch(x));
@@ -160,7 +160,7 @@ window.halaqasPage=function(){
   const body=!vis.length?NX.empty(HQ.arch?'لا توجد حلقات مؤرشفة':'لا توجد حلقات بعد',{icon:'Groups'})
     :`<div class="ngm-split"><div class="ngm-grid" id="ngmHqGrid">${vis.map(x=>hqCard(x,x.id===HQ.sel)).join('')}</div><aside class="ngm-aside" id="ngmHqAside">${hqDetail(vis.find(x=>x.id===HQ.sel))}</aside></div>`;
   return `<div class="ngm ngm-hq">
-    <div class="ngm-bar"><div class="ngm-bar-t"><b>${isOwner()?'إدارة الحلقات والفئات':'الحلقات والفئات'}</b><small>${vis.length} ${HQ.arch?'حلقة مؤرشفة':'حلقة'}</small></div>${admin?NX.btn('إضافة حلقة',{icon:'Add',onclick:'NGM.hqEdit()'}):''}</div>
+    <div class="ngm-bar"><div class="ngm-bar-t"><b>${isOwner()?'إدارة الحلقات والفئات':'الحلقات والفئات'}</b><small>${vis.length} ${HQ.arch?'حلقة مؤرشفة':'حلقة'}</small></div>${canCreate?NX.btn('إضافة حلقة',{icon:'Add',onclick:'NGM.hqEdit()'}):''}</div>
     ${HQ.msg?NX.notice(h(HQ.msg),/^تعذر/.test(HQ.msg)?'error':'success'):''}
     ${chips}${body}</div>`;
 };
@@ -197,7 +197,8 @@ const LEVELS=[['beginner','مبتدئ'],['intermediate','متوسط'],['advanced
 const defSpec=t=>t==='tajweed'?'tajweed_applied':t==='tilawah'?'tilawah':t==='training'?'teacher_training':'general';
 const hqValid=()=>F&&F.name.trim().length>=2&&(F.type==='regular'||F.ends>=F.starts);
 G.hqEdit=function(id){
-  if(!isOwner())return toast('هذه الصفحة لمسؤول النظام فقط');
+  const canCreate=isOwner()||(window.HalaqatiPhase1?window.HalaqatiPhase1.canCreateHalaqa(state.profile):false);
+  if(id?!isOwner():!canCreate)return toast(id?'تعديل الحلقة لمسؤول النظام فقط':'ليس لديك صلاحية إنشاء حلقة');
   const c=id?hqFind(id):null;
   F={id:c?.id||'',cur:c,name:c?.name||'',location:cs(c?.location),schedule:cs(c?.schedule_text),description:cs(c?.description),logo:isLogo(c?.logo_path)?c.logo_path:null,
     type:typeCanon(c?.halaqa_type||'regular'),kind:cs(c?.program_kind),spec:cs(c?.program_specialization),level:c?.program_level||'mixed',assess:c?.assessment_type||'none',
@@ -269,7 +270,15 @@ G.hqSave=async function(){
   const obj={name:F.name.trim(),location:t(F.location),schedule_text:t(F.schedule),description:t(F.description),halaqa_type:F.type,
     program_kind:prog?t(F.kind):null,program_specialization:prog?(F.spec||defSpec(F.type)):null,program_level:prog?F.level:null,program_stage:prog?(F.stage||null):null,session_weekdays:F.days,auto_session_enabled:F.auto,assessment_type:prog?F.assess:null,
     affects_primary_plan:prog&&F.affects,starts_on:prog?F.starts:null,ends_on:prog?F.ends:null,allow_secondary_members:true,active:old?old.active!==false:true,logo_path:F.logo||null};
+  if(!F.id&&state.profile?.association_id)obj.association_id=state.profile.association_id;
   try{
+    if(F.id&&!isOwner())throw new Error('تعديل الحلقة لمسؤول النظام فقط');
+    if(!F.id&&state.profile?.role==='teacher'){
+      if(!online()||!hasDb())throw new Error('إنشاء حلقة للمحفّظ يحتاج اتصالًا بالإنترنت');
+      await chk(db.from('halaqas').insert(obj));
+      NX.closeDialog('ngmHq');HQ.msg=null;toast('تم إنشاء الحلقة وتعيينك محفّظًا عليها تلقائيًا');F=null;await reloadAll();
+      return;
+    }
     await saveMasterLocal('halaqa',F.id,obj);
     NX.closeDialog('ngmHq');HQ.msg=null;toast(F.id?'تم حفظ تعديل الحلقة':'تم إنشاء الحلقة');F=null;render()
   }catch(e){F.saving=false;F.error=err(e)||'تعذر حفظ الحلقة';hqDlg()}
@@ -672,48 +681,94 @@ G.udGo=function(){
   },'تم حذف الحساب نهائيًا');
 };
 
-/* ---------- GuardianLinkDialog ---------- */
+/* ---------- Multi-Guardian Link Dialog (rc_admin_link_guardian + rc_unlink_guardian) ---------- */
 let GL=null;
-G.gl=async function(){
+G.gl=async function(studentId){
   const sts=allStudents().filter(stActive).sort((a,b)=>String(a.full_name||'').localeCompare(String(b.full_name||''),'ar'));
-  GL={sid:sts[0]?.id||'',gid:null,q:'',guardians:(state.guardianAccounts||[]).slice(),sts,loading:true,saving:false,error:''};glDlg();
+  const initSid=studentId&&sts.some(s=>s.id===studentId)?studentId:(sts[0]?.id||'');
+  GL={sid:initSid,gid:null,q:'',reason:'',guardians:(state.guardianAccounts||[]).slice(),links:[],sts,loading:true,saving:false,error:'',msg:''};glDlg();
   try{
-    if(!GL.guardians.length&&hasDb()&&online()){const r=await db.rpc('list_guardian_accounts');if(r.error)throw r.error;GL.guardians=r.data||[]}
+    if(hasDb()&&online()){
+      const r=await db.rpc('list_guardian_accounts');
+      if(!r.error&&Array.isArray(r.data)){GL.guardians=r.data;state.guardianAccounts=r.data}
+    }
     await glCurrent();
   }catch(e){GL.error=err(e)||'تعذر تحميل بيانات الربط'}
   GL.loading=false;glDlg();
 };
 async function glCurrent(){
-  GL.gid=null;GL.q='';if(!GL.sid||!hasDb()||!online())return;
-  const r=await db.from('student_guardians').select('guardian_id,is_primary').eq('student_id',GL.sid).eq('is_primary',true).limit(1);
-  const g=r.data&&r.data[0]?.guardian_id;if(g){GL.gid=g;GL.q=GL.guardians.find(x=>x.id===g)?.full_name||''}
+  GL.links=[];GL.gid=null;GL.q='';
+  if(!GL.sid||!hasDb()||!online())return;
+  const r=await db.from('student_guardians').select('guardian_id,is_primary,relation').eq('student_id',GL.sid);
+  if(r.error)throw r.error;
+  const norm=window.HalaqatiPhase1?.normalizeGuardianLinks;
+  GL.links=norm?norm(r.data||[],GL.guardians):(r.data||[]).map(x=>({guardian_id:x.guardian_id,is_primary:!!x.is_primary,relation:x.relation||'ولي أمر',full_name:GL.guardians.find(a=>a.id===x.guardian_id)?.full_name||'ولي أمر',email:GL.guardians.find(a=>a.id===x.guardian_id)?.email||'',phone:GL.guardians.find(a=>a.id===x.guardian_id)?.phone||''}));
 }
 function glMatches(){
+  const linked=new Set((GL.links||[]).map(l=>String(l.guardian_id)));
   const norm=typeof normalizeNameJs==='function'?normalizeNameJs:v=>String(v||'').toLowerCase(),q=norm(GL.q);
-  return GL.guardians.filter(g=>!q||norm(g.full_name).includes(q)||String(g.email||'').toLowerCase().includes(String(GL.q).toLowerCase())||String(g.phone||'').includes(GL.q)).slice(0,8);
+  return GL.guardians.filter(g=>!linked.has(String(g.id))&&(!q||norm(g.full_name).includes(q)||String(g.email||'').toLowerCase().includes(String(GL.q).toLowerCase())||String(g.phone||'').includes(GL.q))).slice(0,8);
 }
 function glResults(){
+  const linkedHtml=GL.links.length?`<div class="p1-glist">${GL.links.map(l=>`<div class="p1-grow"><div class="p1-gmeta"><b>${h(l.full_name)}</b><small>${h([l.email,l.phone].filter(Boolean).join(' · ')||l.relation)}</small></div><div class="p1-gacts">${l.is_primary?'<span class="p1-gbadge">أساسي</span>':NX.btn('تعيين أساسي',{kind:'text',small:true,disabled:GL.saving,onclick:`NGM.glPrimary('${h(l.guardian_id)}')`})}${NX.btn('فصل',{kind:'danger',small:true,disabled:GL.saving,onclick:`NGM.glUnlink('${h(l.guardian_id)}')`})}</div></div>`).join('')}</div>`:'<p class="p1-danger-note">لا يوجد أولياء أمور مرتبطون بهذا الطالب بعد.</p>';
   const sel=GL.guardians.find(g=>g.id===GL.gid);
-  return (GL.gid?`<div class="ngm-glsel">${ic('FamilyRestroom',20)}<span>${h(sel?.full_name||'ولي الأمر المرتبط')}</span>${NX.btn('بدون ربط',{kind:'text',small:true,onclick:'NGM.glClear()'})}</div>`:'')
+  return `<div class="nx-t-title-s">أولياء الأمور المرتبطون (${GL.links.length})</div>${linkedHtml}<hr class="nx-divider"><div class="nx-t-title-s">إضافة ولي أمر إضافي</div>`
+    +(GL.gid?`<div class="ngm-glsel">${ic('FamilyRestroom',20)}<span>${h(sel?.full_name||'ولي الأمر المحدد')}</span>${NX.btn('إلغاء التحديد',{kind:'text',small:true,onclick:'NGM.glClear()'})}</div>`:'')
     +glMatches().map(g=>`<button type="button" class="ngm-li ngm-glrow ${g.id===GL.gid?'on':''}" onclick="NGM.glPick('${g.id}')"><span class="ngm-grow"><b>${h(g.full_name||g.email||'ولي أمر')}</b><small>${h([g.email,g.phone].filter(Boolean).join(' · '))}</small></span>${g.id===GL.gid?ic('Check',20):''}</button>`).join('');
 }
 function glDlg(){
-  const body=`<div class="ngm-form">${GL.loading?NX.skeleton(2):''}${GL.error?NX.notice(h(GL.error),'error'):''}
+  const body=`<div class="ngm-form">${GL.loading?NX.skeleton(2):''}${GL.error?NX.notice(h(GL.error),'error'):''}${GL.msg?NX.notice(h(GL.msg),'success'):''}
     ${NX.select('الطالب',GL.sts.map(s=>({value:s.id,label:s.full_name||''})),{value:GL.sid,onchange:'NGM.glStudent(this.value)'})}
-    ${NX.search(GL.q,'ابحث عن ولي الأمر بالاسم أو البريد',{oninput:'NGM.glQ(this.value)'})}<div class="ngm-glres" id="ngmGlRes">${glResults()}</div></div>`;
-  NX.dialog('ngmGl','ربط ولي الأمر بالطالب',body,{cls:'ngm-dlg',footer:`${NX.btn('إلغاء',{kind:'text',disabled:GL.saving,onclick:"NX.closeDialog('ngmGl')"})}${NX.btn(GL.saving?'جاري الحفظ…':'حفظ الربط',{disabled:GL.loading||GL.saving||!GL.sid,onclick:'NGM.glSave()'})}`});
+    ${NX.search(GL.q,'ابحث عن ولي أمر لإضافته بالاسم أو البريد',{oninput:'NGM.glQ(this.value)'})}
+    ${NX.field('سبب الربط أو الفصل (اختياري)',{value:GL.reason||'',oninput:'NGM.glReason(this.value)'})}
+    <div class="ngm-glres" id="ngmGlRes">${glResults()}</div></div>`;
+  NX.dialog('ngmGl','إدارة أولياء أمور الطالب',body,{cls:'ngm-dlg',footer:`${NX.btn('إغلاق',{kind:'text',disabled:GL.saving,onclick:"NX.closeDialog('ngmGl')"})}${NX.btn(GL.saving?'جاري الحفظ…':'إضافة ولي الأمر',{disabled:GL.loading||GL.saving||!GL.sid||!GL.gid,onclick:'NGM.glSave()'})}`});
 }
-G.glStudent=async function(id){GL.sid=id;GL.loading=true;glDlg();try{await glCurrent()}catch(e){GL.error=err(e)}GL.loading=false;glDlg()};
+G.glStudent=async function(id){GL.sid=id;GL.msg='';GL.error='';GL.loading=true;glDlg();try{await glCurrent()}catch(e){GL.error=err(e)}GL.loading=false;glDlg()};
 G.glQ=v=>{GL.q=v;if(GL.gid&&GL.guardians.find(g=>g.id===GL.gid)?.full_name!==v)GL.gid=null;const e=$i('ngmGlRes');if(e)e.innerHTML=glResults()};
+G.glReason=v=>{GL.reason=v};
 G.glPick=id=>{const g=GL.guardians.find(x=>x.id===id);GL.gid=id;GL.q=g?.full_name||'';glDlg()};
 G.glClear=()=>{GL.gid=null;GL.q='';glDlg()};
 G.glSave=async function(){
-  if(!GL||GL.saving||!GL.sid)return;GL.saving=true;GL.error='';glDlg();
+  if(!GL||GL.saving||!GL.sid||!GL.gid)return;GL.saving=true;GL.error='';GL.msg='';glDlg();
   try{
     if(!online()||!hasDb())throw new Error('ربط ولي الأمر يحتاج اتصالاً بالإنترنت');
-    await chk(db.rpc('set_student_primary_guardian',{p_student_id:GL.sid,p_guardian_id:GL.gid||null}));
-    const s=(state.students||[]).find(x=>x.id===GL.sid);if(s)s._guardian_id=GL.gid||null;
-    NX.closeDialog('ngmGl');GL=null;U.msg='تم تحديث ربط ولي الأمر';toast(U.msg);render()
-  }catch(e){GL.saving=false;GL.error=err(e)||'تعذر ربط ولي الأمر';glDlg()}
+    const r=await db.rpc('rc_admin_link_guardian',{p_student_id:GL.sid,p_guardian_id:GL.gid,p_reason:(GL.reason||'').trim()||'ربط مباشر من مسؤول النظام'});
+    if(r.error)throw r.error;
+    if(r.data&&r.data.ok===false)throw new Error(r.data.error||'تعذر ربط ولي الأمر');
+    GL.gid=null;GL.q='';GL.reason='';
+    await glCurrent();
+    GL.msg='تمت إضافة ارتباط ولي الأمر بنجاح';U.msg=GL.msg;toast(GL.msg);
+  }catch(e){GL.error=err(e)||'تعذر ربط ولي الأمر'}
+  GL.saving=false;glDlg();
+};
+G.glPrimary=async function(gid){
+  if(!GL||GL.saving||!GL.sid||!gid)return;GL.saving=true;GL.error='';GL.msg='';glDlg();
+  try{
+    if(!online()||!hasDb())throw new Error('تحديث ولي الأمر الأساسي يحتاج اتصالاً بالإنترنت');
+    await chk(db.rpc('set_student_primary_guardian',{p_student_id:GL.sid,p_guardian_id:gid}));
+    const s=(state.students||[]).find(x=>x.id===GL.sid);if(s)s._guardian_id=gid;
+    await glCurrent();
+    GL.msg='تم تحديث ولي الأمر الأساسي';toast(GL.msg);
+  }catch(e){GL.error=err(e)||'تعذر تحديث ولي الأمر الأساسي'}
+  GL.saving=false;glDlg();
+};
+G.glUnlink=function(gid){
+  if(!GL||GL.saving||!GL.sid||!gid)return;
+  const g=GL.links.find(x=>String(x.guardian_id)===String(gid));
+  const reason=(GL.reason||'').trim()||'فصل الارتباط من مسؤول النظام';
+  NX.confirm('فصل ولي الأمر',`هل تريد فصل ارتباط «${g?.full_name||'ولي الأمر'}» عن هذا الطالب؟`,'فصل الارتباط',async()=>{
+    if(!GL||GL.saving)return;
+    GL.saving=true;GL.error='';GL.msg='';glDlg();
+    try{
+      if(!online()||!hasDb())throw new Error('فصل الارتباط يحتاج اتصالاً بالإنترنت');
+      const r=await db.rpc('rc_unlink_guardian',{p_student_id:GL.sid,p_guardian_id:gid,p_reason:reason});
+      if(r.error)throw r.error;
+      if(r.data&&r.data.ok===false)throw new Error(r.data.error||'تعذر فصل الارتباط');
+      await glCurrent();
+      GL.msg=`تم فصل ارتباط ${g?.full_name||'ولي الأمر'}`;toast(GL.msg);
+    }catch(e){GL.error=err(e)||'تعذر فصل ارتباط ولي الأمر'}
+    GL.saving=false;glDlg();
+  },{danger:true});
 };
 })();

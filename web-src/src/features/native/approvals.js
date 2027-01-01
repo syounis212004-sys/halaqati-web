@@ -11,10 +11,10 @@
   const today=()=>new Date().toISOString().slice(0,10);
   const online=()=>navigator.onLine&&state.networkVerified!==false&&!state.offline;
   const role=()=>state.profile?.role;
-  const ROLE_AR={guardian:'ولي أمر',teacher:'محفّظ',supervisor:'مشرف حلقات',observer:'مانح'};
+  const ROLE_AR={guardian:'ولي أمر',student:'طالب',teacher:'محفّظ',supervisor:'مشرف حلقات',observer:'مانح'};
   const friendly=e=>{const m=String(e?.message||e||'');return /Could not find the function|PGRST202/i.test(m)?'لم يُطبَّق تحديث قاعدة البيانات الخاص بالاعتماد بعد. تواصل مع مسؤول النظام.':(m||'تعذر تنفيذ العملية')};
   async function rpc(name,args){const r=await db.rpc(name,args||{});if(r.error)throw r.error;return r.data}
-  const latin=s=>String(s||'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632));
+  const latin=s=>String(s||'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776));
 
   // ---------- IdentityImport (port of IdentityImport.kt) ----------
   const normName=s=>String(s||'').trim().replace(/[ً-ٰٟـ]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\s+/g,' ').toLowerCase();
@@ -37,36 +37,38 @@
 
   // ---------- complete signup ----------
   const SU={role:'guardian',err:null,busy:false};
+  const isInstantRole=r=>r==='guardian'||r==='student';
   function signupHtml(p){
-    const chips=NX.chips(['guardian','teacher','supervisor','observer'].map(r=>({label:ROLE_AR[r],selected:SU.role===r,onclick:`NXSignup.role('${r}')`})),{wrap:true});
-    const guardian=SU.role==='guardian'?`<p class="nx-confirm-text">ولي الأمر يربط ابنه برقم الهوية وتاريخ الميلاد. يمر الطلب بموافقة محفّظ الحلقة ثم تأكيد مسؤول النظام.</p>${NX.field('رقم هوية الطالب',{id:'nxSuNid',inputmode:'numeric'})}${NX.field('تاريخ ميلاد الطالب',{id:'nxSuDob',type:'date',max:today()})}`:'';
-    return `<div class="nx-stack"><h2 class="nx-su-t">إكمال الحساب</h2><p class="nx-confirm-text">أكمل بياناتك لإرسال طلب الاعتماد. ${SU.role==='guardian'?'سيراجع المحفّظ ثم المسؤول طلبك.':SU.role==='teacher'?'يعتمدك المشرف أو مسؤول النظام.':SU.role==='observer'?'حساب المانح لدعم المكرَّمين والكفالات. يعتمدك مسؤول النظام وتصلك رسالة عند الاعتماد.':'يعتمدك مسؤول النظام.'}</p>
+    const chips=NX.chips(['guardian','student','teacher','supervisor','observer'].map(r=>({label:ROLE_AR[r],selected:SU.role===r,onclick:`NXSignup.role('${r}')`})),{wrap:true});
+    const instant=isInstantRole(SU.role)?`<p class="nx-confirm-text">${SU.role==='student'?'أدخل رقم هويتك المسجّل في الحلقة ليُفعَّل حساب الطالب فورًا.':'أدخل رقم هوية الطالب للربط الفوري بحساب ولي الأمر دون انتظار اعتماد.'} الحد الأقصى: 3 محاولات غير صحيحة خلال ساعة.</p>${NX.field('رقم هوية الطالب',{id:'nxSuNid',inputmode:'numeric'})}`:'';
+    return `<div class="nx-stack"><h2 class="nx-su-t">إكمال الحساب</h2><p class="nx-confirm-text">أكمل بياناتك لمتابعة استخدام حلقاتي. ${isInstantRole(SU.role)?'سيتم الربط والتفعيل فورًا عبر رقم الهوية.':SU.role==='teacher'?'يعتمدك المشرف أو مسؤول النظام.':SU.role==='observer'?'حساب المانح لدعم المكرَّمين والكفالات. يعتمدك مسؤول النظام وتصلك رسالة عند الاعتماد.':'يعتمدك مسؤول النظام.'}</p>
       ${NX.field('الاسم الكامل',{id:'nxSuName',value:(p.full_name&&p.full_name!=='مستخدم جديد'&&!String(p.full_name).includes('@'))?p.full_name:''})}
       ${NX.field('رقم الجوال',{id:'nxSuPhone',type:'tel',inputmode:'tel'})}
-      <div class="nx-t-title-s">نوع الحساب</div><div class="nx-su-roles">${chips}</div>${guardian}
+      <div class="nx-t-title-s">نوع الحساب</div><div class="nx-su-roles">${chips}</div>${instant}
       ${SU.err?NX.notice(h(SU.err),'danger'):''}
-      ${NX.btn(SU.busy?'جارٍ الإرسال…':'إرسال طلب الاعتماد',{full:true,disabled:SU.busy,onclick:'NXSignup.submit()'})}
+      ${NX.btn(SU.busy?'جارٍ الإرسال…':isInstantRole(SU.role)?'ربط الحساب وتفعيله فورًا':'إرسال طلب الاعتماد',{full:true,disabled:SU.busy,onclick:'NXSignup.submit()'})}
       ${NX.btn('تسجيل الخروج',{kind:'text',onclick:'logout()'})}</div>`;
   }
   function showSignup(p){
     if(typeof hideAuthForms==='function')hideAuthForms();
     let box=document.getElementById('nxSignupPanel');
     if(!box){box=document.createElement('div');box.id='nxSignupPanel';box.className='approval-panel nx-su';(document.getElementById('pendingPanel')||document.getElementById('auth')).insertAdjacentElement('afterend',box)}
-    if(!SU.init){SU.init=true;if(['guardian','teacher','supervisor','observer'].includes(p.requested_role))SU.role=p.requested_role}
+    if(!SU.init){SU.init=true;if(['guardian','student','teacher','supervisor','observer'].includes(p.requested_role))SU.role=p.requested_role}
     box.classList.remove('hidden');box.innerHTML=signupHtml(p);
   }
   function keepForm(){const g=id=>document.getElementById(id)?.value||'';return {name:g('nxSuName'),phone:g('nxSuPhone'),nid:g('nxSuNid'),dob:g('nxSuDob')}}
   window.NXSignup={
-    role(r){const f=keepForm();SU.role=r;SU.err=null;showSignup({...state.profile,full_name:f.name||state.profile?.full_name});const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v};set('nxSuName',f.name);set('nxSuPhone',f.phone)},
+    role(r){const f=keepForm();SU.role=r;SU.err=null;showSignup({...state.profile,full_name:f.name||state.profile?.full_name});const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v};set('nxSuName',f.name);set('nxSuPhone',f.phone);set('nxSuNid',f.nid)},
     async submit(){
-      const f=keepForm(),nid=latin(f.nid).replace(/\D/g,'');
+      const f=keepForm(),checkNid=()=>window.HalaqatiPhase1?window.HalaqatiPhase1.validateInstantLinkInput({role:SU.role,nationalId:f.nid}):{ok:/^[0-9]{5,20}$/.test(latin(f.nid).replace(/\s+/g,'')),nationalId:latin(f.nid).replace(/\s+/g,''),error:'رقم هوية الطالب يجب أن يتكون من 5 إلى 20 رقمًا'};
+      const chkNid=isInstantRole(SU.role)?checkNid():{ok:true,nationalId:null};
       if(f.name.trim().length<3)return fail('اكتب الاسم الكامل (3 أحرف على الأقل)');
-      if(SU.role==='guardian'){if(nid.length<5)return fail('رقم الهوية غير صالح');if(!f.dob||f.dob>today())return fail('اختر تاريخ ميلاد صحيحًا')}
+      if(!chkNid.ok)return fail(chkNid.error);
       if(!online())return fail('إكمال الحساب يحتاج اتصالًا بالإنترنت');
       SU.busy=true;SU.err=null;repaint(f);
       try{
-        const res=await rpc('rc_complete_signup',{p_name:f.name.trim(),p_phone:f.phone.trim(),p_role:SU.role,p_national_id:SU.role==='guardian'?nid:null,p_birth_date:SU.role==='guardian'?f.dob:null});
-        if(res?.ok!==true){SU.err=res.error||'تعذر إكمال الحساب'}
+        const res=await rpc('rc_complete_signup',{p_name:f.name.trim(),p_phone:f.phone.trim(),p_role:SU.role,p_national_id:isInstantRole(SU.role)?chkNid.nationalId:null,p_birth_date:null});
+        if(res?.ok!==true){SU.err=res?.error||'تعذر إكمال الحساب'}
         else{SU.busy=false;if(typeof refreshFromServer==='function')await refreshFromServer({renderAfter:true});else if(typeof checkApproval==='function')await checkApproval();return}
       }catch(e){SU.err=friendly(e)}
       SU.busy=false;repaint(f);
@@ -75,7 +77,7 @@
   };
   function repaint(f){showSignup(state.profile||{});const set=(id,v)=>{const e=document.getElementById(id);if(e&&v)e.value=v};set('nxSuName',f.name);set('nxSuPhone',f.phone);set('nxSuNid',f.nid);set('nxSuDob',f.dob)}
 
-  // waiting screen: real stage text + retry linking for guardians
+  // waiting screen: real stage text + retry instant linking for guardians and students
   async function decoratePending(p){
     const box=document.getElementById('pendingPanel');if(!box)return;
     document.getElementById('nxSignupPanel')?.classList.add('hidden');
@@ -83,9 +85,9 @@
     if(!rejected&&!blocked&&online()){
       try{const r=await rpc('rc_my_signup_status');const t=r&&r.text;if(t){const el=document.getElementById('pendingText');if(el)el.textContent=`${t}. الوصول إلى بيانات الحلقة لن يفتح حتى يكتمل الاعتماد.`}}catch(_e){}
     }
-    const guardian=(p.requested_role==='guardian'||p.role==='guardian');
-    if(guardian&&!rejected&&!blocked&&!document.getElementById('nxRetryLink')){
-      const b=document.createElement('div');b.id='nxRetryLink';b.className='nx-su-retry';b.innerHTML=NX.btn('إعادة محاولة ربط الطالب',{kind:'outlined',icon:'PersonAdd',full:true,onclick:'NXApprovals.addChild(true)'});box.appendChild(b);
+    const isG=(p.requested_role==='guardian'||p.role==='guardian'),isS=(p.requested_role==='student'||p.role==='student');
+    if((isG||isS)&&!rejected&&!blocked&&!document.getElementById('nxRetryLink')){
+      const b=document.createElement('div');b.id='nxRetryLink';b.className='nx-su-retry';b.innerHTML=NX.btn(isS?'إعادة محاولة ربط حساب الطالب':'إعادة محاولة ربط الطالب',{kind:'outlined',icon:'PersonAdd',full:true,onclick:'NXApprovals.addChild(true)'});box.appendChild(b);
     }
   }
   if(typeof showAccessStatus==='function'){
@@ -97,20 +99,25 @@
   }
   if(typeof hideAuthForms==='function'){const baseHide=hideAuthForms;hideAuthForms=function(){baseHide.apply(this,arguments);document.getElementById('nxSignupPanel')?.classList.add('hidden');document.getElementById('nxRetryLink')?.remove()}}
 
-  // ---------- add a child (guardian) ----------
+  // ---------- add a child / instant link by national ID (guardian or student) ----------
   function addChild(retry){
-    NX.dialog('nxAddChild',retry?'إعادة محاولة ربط الطالب':'ربط ابن/ابنة',`<p class="nx-confirm-text">أدخل رقم هوية الطالب وتاريخ ميلاده. يمر الطلب بموافقة المحفّظ ثم تأكيد مسؤول النظام.</p>${NX.field('رقم هوية الطالب',{id:'nxAcNid',inputmode:'numeric'})}${NX.field('تاريخ ميلاد الطالب',{id:'nxAcDob',type:'date',max:today()})}<div id="nxAcMsg"></div>`,{cls:'nx-small-dlg',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('nxAddChild')"})}${NX.btn('إرسال الطلب',{onclick:'NXApprovals.sendChild()',id:'nxAcGo'})}`});
+    const isS=(state.profile?.requested_role==='student'||state.profile?.role==='student');
+    NX.dialog('nxAddChild',isS?'ربط حساب الطالب برقم الهوية':(retry?'إعادة محاولة ربط الطالب':'ربط ابن/ابنة فورًا'),`<p class="nx-confirm-text">أدخل رقم هوية الطالب للربط الفوري دون انتظار اعتماد (الحد الأقصى: 3 محاولات غير صحيحة خلال ساعة).</p>${NX.field('رقم هوية الطالب',{id:'nxAcNid',inputmode:'numeric'})}<div id="nxAcMsg"></div>`,{cls:'nx-small-dlg',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('nxAddChild')"})}${NX.btn('ربط فورًا',{onclick:'NXApprovals.sendChild()',id:'nxAcGo'})}`});
   }
   async function sendChild(){
-    const nid=latin(document.getElementById('nxAcNid').value).replace(/\D/g,''),dob=document.getElementById('nxAcDob').value,msg=document.getElementById('nxAcMsg'),go=document.getElementById('nxAcGo');
+    const rawNid=document.getElementById('nxAcNid').value,msg=document.getElementById('nxAcMsg'),go=document.getElementById('nxAcGo');
+    const isS=(state.profile?.requested_role==='student'||state.profile?.role==='student'),rName=isS?'student':'guardian';
+    const chkNid=window.HalaqatiPhase1?window.HalaqatiPhase1.validateInstantLinkInput({role:rName,nationalId:rawNid}):{ok:/^[0-9]{5,20}$/.test(latin(rawNid).replace(/\s+/g,'')),nationalId:latin(rawNid).replace(/\s+/g,''),error:'رقم هوية الطالب يجب أن يتكون من 5 إلى 20 رقمًا'};
     const show=(t,k)=>{msg.innerHTML=NX.notice(h(t),k)};
-    if(nid.length<5)return show('رقم الهوية غير صالح','danger');
-    if(!dob||dob>today())return show('تاريخ الميلاد غير صحيح','danger');
+    if(!chkNid.ok)return show(chkNid.error,'danger');
     if(!online())return show('الطلب يحتاج اتصالًا بالإنترنت','danger');
     go.disabled=true;
-    try{const res=await rpc('rc_request_guardian_link',{p_national_id:nid,p_birth_date:dob});
-      if(res?.ok!==true){show(res?.error||'تعذر إرسال الطلب','danger');go.disabled=false;return}
-      NX.closeDialog('nxAddChild');toast('تم إرسال الطلب وبانتظار الاعتماد');
+    try{
+      const res=isS?await rpc('rc_request_student_link',{p_national_id:chkNid.nationalId}):await rpc('rc_request_guardian_link',{p_national_id:chkNid.nationalId,p_birth_date:null});
+      if(res?.ok!==true){show(res?.error||'تعذر إتمام الربط','danger');go.disabled=false;return}
+      NX.closeDialog('nxAddChild');
+      toast('تم الربط الفوري بنجاح');
+      if(typeof refreshFromServer==='function')await refreshFromServer({renderAfter:true});
     }catch(e){show(friendly(e),'danger');go.disabled=false}
   }
 

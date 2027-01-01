@@ -403,7 +403,7 @@
     return rows.map(r=>{const st=STAT[r.status]||['بانتظار المدير','warn'];
       return `<article class="s3-card ${st[1]}"><div class="s3-top"><div><b>${e(KIND[r.kind]||r.kind||'طلب')} · ${e(r.student_name||'طالب')}</b><small>${e(r.observer_name||'')} ${r.halaqa_name?'· '+e(r.halaqa_name):''}</small></div><span class="s3-pill ${st[1]}">${e(st[0])}</span></div>
         ${val(r.note)?`<p>${e(val(r.note))}</p>`:''}${val(r.admin_note)?`<small>ردّ المدير: ${e(val(r.admin_note))}</small>`:''}
-        ${r.status==='pending'||!r.status?`<div class="s3-acts"><button type="button" class="dn-btn" onclick="RC50.s3.obsGo('${e(r.id)}',true)">موافقة</button><button type="button" class="dn-btn tonal s3-danger" onclick="RC50.s3.obsGo('${e(r.id)}',false)">رفض</button></div>`:''}</article>`}).join('')||R.card(R.empty('لا توجد طلبات من المراقبين'));
+        <div class="s3-acts">${r.status==='pending'||!r.status?`<button type="button" class="dn-btn" onclick="RC50.s3.obsGo('${e(r.id)}',true)">موافقة</button><button type="button" class="dn-btn tonal s3-danger" onclick="RC50.s3.obsGo('${e(r.id)}',false)">رفض</button>`:''}<button type="button" class="dn-btn text s3-danger" onclick="RC50.s3.obsDel('${e(r.id)}')">حذف</button></div></article>`}).join('')||R.card(R.empty('لا توجد طلبات من المراقبين'));
   }});
   S3.obsGo=(id,approve)=>{
     R.sheet('s3Obs',approve?'الموافقة على الطلب':'رفض الطلب',`<label class="dn-field"><span>ملاحظة للمراقب (اختياري)</span><textarea id="s3ON" rows="2"></textarea></label><div class="dn-muted" id="s3OE"></div>`,`${R.btn('إلغاء',"RC50.closeSheet('s3Obs')",'text')}${R.btn('تأكيد',`RC50.s3.obsSend('${id}',${approve})`)}`);
@@ -413,6 +413,19 @@
     try{const ok_=await R.rpc('rc32_observer_resolve',{p_id:id,p_status:approve?'approved':'declined',p_note:note||null});
       if(ok_!==true)throw new Error('الطلب غير موجود أو تم الرد عليه سابقًا');R.closeSheet('s3Obs');R.toast(approve?'تمت الموافقة وأُبلغ المراقب':'تم رفض الطلب وأُبلغ المراقب');render()}
     catch(err){er.textContent=err.message||'تعذر التنفيذ'}
+  };
+  S3.obsDel=(id)=>{
+    NX.confirm('حذف طلب المراقب','سيتم حذف هذا الطلب نهائيًا من قائمة الطلبات دون حذف الإشعارات السابقة المرسلة.','حذف',async()=>{
+      try{
+        const res=await R.rpc('rc_observer_delete_request',{p_id:id});
+        if(res&&res.ok===false)throw new Error(res.error||'تعذر حذف الطلب');
+        R.toast('تم حذف طلب المراقب');
+        render();
+      }catch(err){
+        const msg=String(err?.message||'');
+        R.toast(/PGRST202|Could not find/i.test(msg)?'دالة حذف الطلبات غير مفعّلة على الخادم بعد. طبّق ترحيل 20261227_observer_delete_request.sql أولًا.':(msg||'تعذر حذف الطلب'));
+      }
+    },{danger:true});
   };
 
   // ---------- notification centre: donors / supervisors (administrator only, via SQL function) ----------
