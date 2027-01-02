@@ -33,8 +33,8 @@ function halaqatiPagedFetch(input,init){
    shortcut: memory only (cleared on reload), upgrade to IndexedDB if cold starts need it. */
 const HalaqatiSwr=(()=>{
   const M=new Map(),F=new Map(),FRESH=20000,MAX=60,MAXB=1500000,MAXAGE=7*86400000,MAXP=400000;let gen=0,tm=0,last=0,P=null;
-  const LIVE=/\/(notifications|chat|thread|message|push|device)/,READ_RPC=/\/rpc\/(rc46_award_months|rc32_observer_requests|rc54_chat_overview|rc53_staff_overview|rc65_exam_students|rc66_my_subscription|list_guardian_accounts|rc_pending_requests|rc49_support_cards|rc49_support_defaults|rc49_my_pledges|rc49_donor_impact|rc49_donor_report|rc49_news_list|rc32_observer_overview|rc40_observer_breakdown|get_my_grading_rules)$/,KEEP=/\/rpc\/(rc27_cleanup_notifications|rc_change_head|rc_changes_since|rc_visible_ids)$/;
-  const NOP=/chat|thread|message|notification|push|device|rc54_/i; /* never saved on disk: conversations and live feeds */
+  const LIVE=/\/(notifications|chat|thread|message|push|device)/,READ_RPC=/\/rpc\/(rc46_award_months|rc_awards_v2_context|rc_awards_v2_snapshot|rc32_observer_requests|rc54_chat_overview|rc53_staff_overview|rc65_exam_students|rc66_my_subscription|list_guardian_accounts|rc_pending_requests|rc49_support_cards|rc49_support_defaults|rc49_my_pledges|rc49_donor_impact|rc49_donor_report|rc49_news_list|rc32_observer_overview|rc40_observer_breakdown|get_my_grading_rules)$/,KEEP=/\/rpc\/(rc27_cleanup_notifications|rc_change_head|rc_changes_since|rc_visible_ids)$/;
+  const NOP=/chat|thread|message|notification|push|device|rc54_|rc_awards_v2_contact_read/i; /* never saved on disk: conversations, live feeds and contact PII */
   const res=(e,stale)=>new Response(e.text,{status:e.status,headers:stale?{...e.headers,'x-halaqati-stale':'1'}:e.headers});
   const who=()=>({uid:(typeof state!=='undefined'&&state&&state.user&&state.user.id)||'',role:(typeof state!=='undefined'&&state&&state.profile&&state.profile.role)||''});
   const changed=()=>{clearTimeout(tm);tm=setTimeout(()=>{const c=document.getElementById('content'),a=document.activeElement;
@@ -336,14 +336,58 @@ function recitationLineCountV6(input){let d=input&&typeof input==='object'?input
    A page that went over the limit while marking on the mushaf (selection_data.over_limit_pages) makes the whole result a repeat, even when the average is fine.
    safety = 100 - (20*mistakes + 5*prompts) / pages; going over the allowance is always 'repeat' and never shows 70% or more.
    The old name computeRecitationV6 is kept as an alias: dozens of screens call it. */
-function computeRecitationV7(input,mistakes,prompts){let d=input&&typeof input==='object'?input:null,p=Math.max(0,Number(d?.pages_count??input)||0),m=Math.max(0,Number(d?.mistakes??mistakes)||0),pr=Math.max(0,Number(d?.prompts??prompts)||0),lines=p>0?recitationLineCountV6(d||p):0,pe=lines/15,allowance=Math.max(1,Math.ceil(pe-1e-9)),flagged=Array.isArray(d?.selection_data?.over_limit_pages)&&d.selection_data.over_limit_pages.length>0,over=m>allowance||pr>2*allowance||flagged,raw=lines>0?100-(15*(20*m+5*pr))/lines:0,safety=lines>0?Math.max(0,Math.min(100,over?Math.min(raw,69.9):raw)):0,shown=Math.round(safety*10+1e-9)/10,ev=lines<=0?'not_rated':over?'repeat':shown>=90?'excellent':shown>=80?'very_good':shown>=70?'good':'repeat',units=m+pr/4,points=p<=0?0:Math.max(0,Math.round((p-(units*.25))*100+1e-9)/100),pp=p>0?units/p:0;return {penalty_units:units,penalty_per_page:pp,safety_percentage:shown,evaluation:ev,points,scoring_version:'V7'}}
+function resolveRecitationRulesV7(rules,d){
+  const def={maxMistakesPerPage:1,maxPromptsPerPage:2,mistakePenalty:20,promptPenalty:5,passMark:70,veryGoodMark:80,excellentMark:90};
+  const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+  const num=(v,fb)=>{if(v==null||v==='')return fb;const n=typeof v==='number'?v:Number(String(v).trim());return Number.isFinite(n)?n:fb};
+  const int=(v,fb)=>Math.trunc(num(v,fb));
+  let src=null;
+  if(rules!==undefined){src=rules&&typeof rules==='object'?rules:null}
+  else if(d?.selection_data?.grading_rules_snapshot&&typeof d.selection_data.grading_rules_snapshot==='object'){src=d.selection_data.grading_rules_snapshot}
+  else if(typeof window!=='undefined'&&window&&typeof window.halaqatiGetActiveTeacherRules==='function'){try{src=window.halaqatiGetActiveTeacherRules()}catch(_e){src=null}}
+  else if(typeof window!=='undefined'&&window&&window.HalaqatiTeacherRules&&typeof window.HalaqatiTeacherRules==='object'){src=window.HalaqatiTeacherRules}
+  if(!src)return def;
+  const r=(src.recitation&&typeof src.recitation==='object')?src.recitation:src;
+  const passMark=clamp(num(r.passMark??r.pass_mark,def.passMark),0,100);
+  const veryGoodMark=clamp(num(r.veryGoodMark??r.very_good_mark??r.very_good,def.veryGoodMark),passMark,100);
+  const excellentMark=clamp(num(r.excellentMark??r.excellent_mark??r.excellent,def.excellentMark),veryGoodMark,100);
+  return {
+    maxMistakesPerPage:clamp(int(r.maxMistakesPerPage??r.max_mistakes_per_page,def.maxMistakesPerPage),0,15),
+    maxPromptsPerPage:clamp(int(r.maxPromptsPerPage??r.max_prompts_per_page,def.maxPromptsPerPage),0,30),
+    mistakePenalty:clamp(num(r.mistakePenalty??r.mistake_penalty,def.mistakePenalty),0,100),
+    promptPenalty:clamp(num(r.promptPenalty??r.prompt_penalty,def.promptPenalty),0,100),
+    passMark,
+    veryGoodMark,
+    excellentMark
+  };
+}
+function computeRecitationV7(input,mistakes,prompts,rules){let d=input&&typeof input==='object'?input:null,p=Math.max(0,Number(d?.pages_count??input)||0),m=Math.max(0,Number(d?.mistakes??mistakes)||0),pr=Math.max(0,Number(d?.prompts??prompts)||0),rl=resolveRecitationRulesV7(rules,d),lines=p>0?recitationLineCountV6(d||p):0,pe=lines/15,allowance=Math.max(1,Math.ceil(pe-1e-9)),flagged=(Array.isArray(d?.selection_data?.over_limit_pages)&&d.selection_data.over_limit_pages.length>0)||d?.overLimitPage===true||d?.selection_data?.over_limit_page===true,over=m>rl.maxMistakesPerPage*allowance||pr>rl.maxPromptsPerPage*allowance||flagged,failCap=Math.max(0,Math.round((rl.passMark-0.1)*10+1e-9)/10),raw=lines>0?100-(15*(rl.mistakePenalty*m+rl.promptPenalty*pr))/lines:0,safety=lines>0?Math.max(0,Math.min(100,over?Math.min(raw,failCap):raw)):0,shown=Math.round(safety*10+1e-9)/10,ev=lines<=0?'not_rated':over?'repeat':shown>=rl.excellentMark?'excellent':shown>=rl.veryGoodMark?'very_good':shown>=rl.passMark?'good':'repeat',units=m+pr/4,points=p<=0?0:Math.max(0,Math.round((p-(units*.25))*100+1e-9)/100),pp=p>0?units/p:0;return {penalty_units:units,penalty_per_page:pp,safety_percentage:shown,evaluation:ev,points,scoring_version:'V7'}}
 window.computeRecitationV7=computeRecitationV7;
-function computeRecitationV6(input,mistakes,prompts){return computeRecitationV7(input,mistakes,prompts)}
+function computeRecitationV6(input,mistakes,prompts,rules){return computeRecitationV7(input,mistakes,prompts,rules)}
 window.computeRecitationV6=computeRecitationV6;
 // Compatibility alias for older modules; it now returns V7 results.
-function computeRecitationV5(input,mistakes,prompts){return computeRecitationV6(input,mistakes,prompts)}
+function computeRecitationV5(input,mistakes,prompts,rules){return computeRecitationV6(input,mistakes,prompts,rules)}
 window.computeRecitationV5=computeRecitationV5;
-function decorateRecForOffline(d){const scored={...d,...computeRecitationV6(d)};return typeof window.rc27AfterDecorate==='function'?window.rc27AfterDecorate(scored):scored}
+function halaqatiGetActiveTeacherRules(){
+  try{
+    if(typeof window!=='undefined'&&window.HalaqatiTeacherRules&&typeof window.HalaqatiTeacherRules==='object'&&!window.HalaqatiTeacherRules.__fromLocal)return window.HalaqatiTeacherRules;
+    const id=(typeof state!=='undefined'&&(state?.user?.id||state?.profile?.id))||'';
+    if(id&&typeof localStorage!=='undefined'){
+      const raw=localStorage.getItem(`halaqati_p1_${id}_grading_rules`);
+      if(raw){
+        const json=JSON.parse(raw);
+        if(json&&typeof json==='object'){
+          const parsed=typeof window.HalaqatiPhase1?.teacherGradingRulesFromJson==='function'?window.HalaqatiPhase1.teacherGradingRulesFromJson(json):json;
+          return parsed;
+        }
+      }
+    }
+    if(typeof window!=='undefined'&&window.HalaqatiTeacherRules&&typeof window.HalaqatiTeacherRules==='object')return window.HalaqatiTeacherRules;
+  }catch(_e){}
+  return null;
+}
+window.halaqatiGetActiveTeacherRules=halaqatiGetActiveTeacherRules;
+function decorateRecForOffline(d,rulesOverride){if(d&&d._preserveScore){const rest={...d};delete rest._preserveScore;return typeof window.rc27AfterDecorate==='function'?window.rc27AfterDecorate(rest):rest}const rules=rulesOverride!==undefined?rulesOverride:(d?.selection_data?.grading_rules_snapshot||undefined);const scored={...d,...computeRecitationV6(d,undefined,undefined,rules)};return typeof window.rc27AfterDecorate==='function'?window.rc27AfterDecorate(scored):scored}
 function saveReportOffline(payload){
   let sid=payload.studentId,seId=payload.sessionId;prepareSessionForOfflineWork(seId);
   payload=cloneJson(payload);payload.rows=(payload.rows||[]).map(rr=>({...rr,dbId:isUuid(rr.dbId)?rr.dbId:offlineUuid()}));

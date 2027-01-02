@@ -79,3 +79,59 @@ export function formatPurgeResultAr(res) {
   return `تم تنظيف ${purged} إيصال من التخزين بنجاح.`;
 }
 
+/** Resolve decided receipts RPC result without swallowing errors into an empty state (F13 / E06). */
+export function resolveDecidedReceiptsState(dRes, friendlyErrFn = null) {
+  if (dRes?.error) {
+    const msg = typeof friendlyErrFn === 'function' ? friendlyErrFn(dRes.error) : '';
+    return {
+      ok: false,
+      items: [],
+      error: String(msg || dRes.error?.message || dRes.error || '').trim() || 'تعذر تحميل سجل الإيصالات المحسومة.',
+    };
+  }
+  const items = Array.isArray(dRes?.data?.items)
+    ? dRes.data.items
+    : (Array.isArray(dRes?.data) ? dRes.data : []);
+  return { ok: true, items, error: '' };
+}
+
+/** Compute batch purge message and remaining count without claiming full completion when 51+ exist (F13 / T20). */
+export function computePurgeBatchSummary(batchRes, remainingRes = null, batchLimit = 50) {
+  const r = batchRes && typeof batchRes === 'object' ? batchRes : {};
+  const purged = Math.max(0, Math.trunc(Number(r.purged_count) || 0));
+  const failed = Math.max(0, Math.trunc(Number(r.failed_count) || 0));
+  const scanned = Math.max(0, Math.trunc(Number(r.scanned_count) || 0));
+  const lim = Math.max(1, Math.trunc(Number(batchLimit) || 50));
+
+  let remainingCount = null;
+  let hasMore = false;
+  if (remainingRes && !remainingRes.error) {
+    const remItems = Array.isArray(remainingRes?.data?.items)
+      ? remainingRes.data.items
+      : (Array.isArray(remainingRes?.data) ? remainingRes.data : []);
+    remainingCount = remItems.length;
+    hasMore = remainingCount > 0;
+  } else if (scanned >= lim) {
+    hasMore = true;
+  }
+
+  const remainingIsAtLeast = remainingCount != null && remainingCount >= lim;
+  const remLabel = remainingCount != null
+    ? (remainingIsAtLeast ? `${remainingCount}+` : String(remainingCount))
+    : 'المزيد';
+
+  let message;
+  if (scanned === 0 && purged === 0 && !hasMore) {
+    message = 'لا توجد إيصالات أقدم من 30 يومًا للتنظيف.';
+  } else if (failed > 0 && hasMore) {
+    message = `تم تنظيف ${purged} إيصال، وتعذر تنظيف ${failed} إيصال، وتبقّى ${remLabel} إيصال قابل للتنظيف.`;
+  } else if (failed > 0) {
+    message = `تم تنظيف ${purged} إيصال، وتعذر تنظيف ${failed} إيصال.`;
+  } else if (hasMore) {
+    message = `تم تنظيف ${purged} إيصال في هذه الدفعة. لا يزال هناك ${remLabel} إيصال قابل للتنظيف.`;
+  } else {
+    message = `تم تنظيف ${purged} إيصال من التخزين بنجاح.`;
+  }
+
+  return { purged, failed, scanned, remainingCount, remainingIsAtLeast, hasMore, message };
+}

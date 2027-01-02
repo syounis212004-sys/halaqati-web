@@ -56,10 +56,35 @@
     const unread=threads.reduce((s,t)=>s+Number(t.unread||0),0);
     const head=`<div class="ch-head"><div><b>المحادثات</b><small>${unread?`${unread} رسالة غير مقروءة`:'لا رسائل جديدة'}</small></div>${R.btn('محادثة جديدة','RC50.chat.newPick()')}</div>`;
     R.cache.chatDonors=donors;
-    const rows=threads.map(t=>`<button type="button" class="ch-row ${Number(t.unread)?'unread':''}" onclick="RC50.chat.open('${e(t.id)}','${e(String(t.donor_name||'').replace(/'/g,'’'))} · ${e(KIND[t.kind]||'')}')">
-        <span class="ch-av" aria-hidden="true">${e(String(t.donor_name||'؟').trim().charAt(0)||'؟')}</span>
-        <span class="ch-main"><b>${e(t.donor_name||'مانح')}</b><small class="ch-kind">${e(KIND[t.kind]||'')}</small><span class="ch-last">${t.last_role==='admin'?'أنت: ':''}${e(t.last_body||'')}</span></span>
-        <span class="ch-meta"><small>${e(when(t.last_message_at))}</small>${Number(t.unread)?`<i class="ch-badge">${Number(t.unread)}</i>`:''}</span></button>`).join('');
+    const donorNames=new Map(donors.map(x=>[String(x.id||''),String(x.name||'').trim()]));
+    const thLabel=n=>n===1?'محادثة واحدة':n===2?'محادثتان':n<=10?`${n} محادثات`:`${n} محادثة`;
+    const rowHtml=t=>{
+      const dn=String(t.donor_name||donorNames.get(String(t.donor_id||t.owner_id||''))||'').trim();
+      return `<button type="button" class="ch-row ${Number(t.unread)?'unread':''}" onclick="RC50.chat.open('${e(t.id)}','${e(dn.replace(/'/g,'’'))} · ${e(KIND[t.kind]||'')}')">
+        <span class="ch-av" aria-hidden="true">${e((dn||'؟').charAt(0)||'؟')}</span>
+        <span class="ch-main"><b>${e(dn||'مانح')}</b><small class="ch-kind">${e(KIND[t.kind]||'')}</small><span class="ch-last">${t.last_role==='admin'?'أنت: ':''}${e(t.last_body||'')}</span></span>
+        <span class="ch-meta"><small>${e(when(t.last_message_at))}</small>${Number(t.unread)?`<i class="ch-badge">${Number(t.unread)}</i>`:''}</span></button>`;
+    };
+    const groups=new Map();
+    threads.forEach(t=>{
+      const did=t.donor_id||t.owner_id;
+      const dn=String(t.donor_name||donorNames.get(String(did||''))||'').trim();
+      const key=did?`id:${did}`:(dn?`nm:${dn}`:`th:${t.id}`);
+      const g=groups.get(key)||{name:dn||'مانح',items:[],unread:0,lastAt:''};
+      g.items.push(t);
+      g.unread+=Number(t.unread||0);
+      const at=String(t.last_message_at||'');
+      if(at>g.lastAt)g.lastAt=at;
+      groups.set(key,g);
+    });
+    const rows=[...groups.values()].map(g=>g.items.length===1?rowHtml(g.items[0]):`<details class="ch-list" ${g.unread||groups.size<=2?'open':''}>
+        <summary class="ch-row ${g.unread?'unread':''}" style="list-style:none;cursor:pointer">
+          <span class="ch-av" aria-hidden="true">${e(g.name.charAt(0)||'؟')}</span>
+          <span class="ch-main"><b>${e(g.name)}</b><small class="ch-kind">${e(thLabel(g.items.length))}${g.unread?` · ${g.unread} غير مقروء`:''}</small></span>
+          <span class="ch-meta"><small>${e(when(g.lastAt))}</small>${g.unread?`<i class="ch-badge">${g.unread}</i>`:''}<span aria-hidden="true" style="font-size:12px;color:var(--muted,#6c7a74)">▾</span></span>
+        </summary>
+        <div class="ch-list" style="margin:6px 0 4px;margin-inline-start:14px;padding-inline-start:10px;border-inline-start:2px solid var(--line,#dfe7e2)">${g.items.map(rowHtml).join('')}</div>
+      </details>`).join('');
     return head+(rows?`<div class="ch-list">${rows}</div>`:R.card(R.empty('لا توجد محادثات بعد. اضغط «محادثة جديدة» لمراسلة أحد المانحين.')));
   }});
   C.newPick=function(){

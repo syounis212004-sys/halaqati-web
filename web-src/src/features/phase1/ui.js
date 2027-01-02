@@ -23,6 +23,12 @@
     if (!Number.isFinite(n)) return '0';
     return new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 1 }).format(n);
   };
+  const fmtStat = (v) => {
+    if (v == null || v === '') return '—';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    return new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 1 }).format(n);
+  };
   const cacheKey = (name) => `halaqati_p1_${uid()}_${name}`;
 
   const PHRASE_LIST = [
@@ -124,15 +130,187 @@
   /* =====================================================================
      2) Student Self-Home Screen (role === 'student')
      ===================================================================== */
+  let stHomeGen = 0;
+  const EXAM_MODE_LABELS = {
+    hifz: 'حفظ',
+    tajweed: 'تجويد',
+    hifz_tajweed: 'حفظ وتجويد',
+    sard: 'سرد',
+    test: 'اختبار',
+  };
+  const ERR_TYPE_LABELS = { mistake: 'خطأ', prompt: 'تلقين' };
+  const ERR_KIND_LABELS = {
+    word: 'كلمة',
+    harakah: 'تشكيل / حركة',
+    ayah_start: 'رأس آية',
+    ayahstart: 'رأس آية',
+  };
+
   const SH = {
     status: 'idle', // idle | loading | loaded | unlinked | error
     error: '',
+    overviewError: '',
+    rankError: '',
     ownerId: '',
     summary: null,
+    mushafErrors: [],
+    mushafErrorsStatus: 'idle', // idle | loading | loaded | error
+    mushafErrorsError: '',
+    exams: [],
+    examsStatus: 'idle', // idle | loading | loaded | error
+    examsError: '',
     linkBusy: false,
     linkMsg: '',
     linkErr: false,
   };
+
+  function resetStudentHomeState(owner) {
+    SH.ownerId = owner;
+    SH.summary = readStudentSnapshot();
+    SH.status = SH.summary ? 'loaded' : 'idle';
+    SH.error = '';
+    SH.overviewError = '';
+    SH.rankError = '';
+    SH.mushafErrors = [];
+    SH.mushafErrorsStatus = 'idle';
+    SH.mushafErrorsError = '';
+    SH.exams = [];
+    SH.examsStatus = 'idle';
+    SH.examsError = '';
+  }
+
+  function surahLabel(surahNo) {
+    const n = Number(surahNo);
+    if (!Number.isFinite(n) || n < 1 || n > 114) return 'سورة غير محددة';
+    const msList = window.HalaqatiMushafState?.SURAHS;
+    if (Array.isArray(msList) && msList[n - 1]) {
+      const item = msList[n - 1];
+      const name = typeof item === 'string' ? item : (item.name || item.name_ar || item.arabicName || '');
+      if (name) return `سورة ${name}`;
+    }
+    const gList = typeof surahs !== 'undefined' && Array.isArray(surahs) ? surahs : (Array.isArray(window.surahs) ? window.surahs : null);
+    if (gList && gList[n - 1]) return `سورة ${gList[n - 1]}`;
+    return `سورة ${n}`;
+  }
+
+  function parseAyahRef(ayahKey, wordId) {
+    const raw = String(ayahKey || wordId || '').trim();
+    const parts = raw.split(':');
+    const surahNo = Number(parts[0]);
+    const ayahNo = Number(parts[1]);
+    return {
+      surah: Number.isFinite(surahNo) && surahNo > 0 ? surahNo : null,
+      ayah: Number.isFinite(ayahNo) && ayahNo > 0 ? ayahNo : null,
+    };
+  }
+
+  function extractMushafErrorRows(entries) {
+    const out = [];
+    for (const row of Array.isArray(entries) ? entries : []) {
+      const sd = row?.selection_data && typeof row.selection_data === 'object' ? row.selection_data : null;
+      if (!sd) continue;
+      const se = Array.isArray(row.sessions) ? row.sessions[0] : row.sessions;
+      const date = String(se?.session_date || row.created_at || '').slice(0, 10);
+      const rawMarks = Array.isArray(sd.mushaf_marks?.marks)
+        ? sd.mushaf_marks.marks
+        : Array.isArray(sd.mushaf_marks_v1?.marks)
+          ? sd.mushaf_marks_v1.marks
+          : Array.isArray(sd.marks)
+            ? sd.marks
+            : [];
+      for (const mk of rawMarks) {
+        if (!mk || typeof mk !== 'object') continue;
+        const ref = parseAyahRef(mk.ayah_key, mk.id);
+        const typeKey = String(mk.type || 'mistake').toLowerCase();
+        const kindKey = String(mk.kind || 'word').toLowerCase();
+        out.push({
+          surah: ref.surah ?? (Number(row.start_surah) || null),
+          ayah: ref.ayah ?? (Number(row.start_ayah) || null),
+          page: Number.isFinite(Number(mk.page)) && Number(mk.page) > 0 ? Number(mk.page) : null,
+          typeKey,
+          typeLabel: ERR_TYPE_LABELS[typeKey] || 'ملاحظة',
+          kindLabel: ERR_KIND_LABELS[kindKey] || 'كلمة',
+          date,
+        });
+      }
+    }
+    return out;
+  }
+
+  function isMissingTableError(error) {
+    const code = String(error?.code || '').trim();
+    const msg = String(error?.message || error || '');
+    return code === '42P01' || code === 'PGRST205' || /relation .* does not exist|Could not find the table/i.test(msg);
+  }
+
+  async function fetchStudentMushafErrors(sid, owner, gen) {
+    SH.mushafErrorsStatus = 'loading';
+    SH.mushafErrorsError = '';
+    try {
+      const res = await db.from('recitation_entries')
+        .select('id, activity_type, created_at, mistakes, prompts, start_surah, start_ayah, selection_data, sessions(session_date)')
+        .eq('student_id', sid)
+        .order('created_at', { ascending: false })
+        .limit(60);
+      if (owner !== uid() || gen !== stHomeGen) return;
+      if (res.error) throw res.error;
+      SH.mushafErrors = extractMushafErrorRows(res.data);
+      SH.mushafErrorsStatus = 'loaded';
+    } catch (e) {
+      if (owner !== uid() || gen !== stHomeGen) return;
+      SH.mushafErrors = [];
+      SH.mushafErrorsStatus = 'error';
+      SH.mushafErrorsError = P1.friendlyPhase1RpcError(e) || 'تعذر تحميل فهرس أخطاء المصحف حالياً';
+    }
+  }
+
+  async function fetchStudentExams(sid, owner, gen) {
+    SH.examsStatus = 'loading';
+    SH.examsError = '';
+    try {
+      const res = await db.from('student_exams')
+        .select('id, label, mode, exam_date, score, pass_mark, passed, attempt, notes')
+        .eq('student_id', sid)
+        .order('exam_date', { ascending: false })
+        .limit(20);
+      if (owner !== uid() || gen !== stHomeGen) return;
+      if (res.error) {
+        if (!isMissingTableError(res.error)) throw res.error;
+        const fallback = await db.from('recitation_entries')
+          .select('id, activity_type, pages_count, safety_percentage, evaluation, mistakes, prompts, teacher_note, created_at, sessions(session_date)')
+          .eq('student_id', sid)
+          .eq('activity_type', 'test')
+          .order('created_at', { ascending: false })
+          .limit(20);
+        if (owner !== uid() || gen !== stHomeGen) return;
+        if (fallback.error) throw fallback.error;
+        SH.exams = (Array.isArray(fallback.data) ? fallback.data : []).map((r) => {
+          const se = Array.isArray(r.sessions) ? r.sessions[0] : r.sessions;
+          const sc = r.safety_percentage == null ? null : Number(r.safety_percentage);
+          return {
+            id: r.id,
+            label: 'اختبار تسميع',
+            mode: 'test',
+            exam_date: String(se?.session_date || r.created_at || '').slice(0, 10),
+            score: Number.isFinite(sc) ? sc : null,
+            pass_mark: null,
+            passed: r.evaluation === 'repeat' ? false : (r.evaluation && r.evaluation !== 'not_rated' ? true : null),
+            attempt: null,
+            notes: r.teacher_note || '',
+          };
+        });
+        SH.examsStatus = 'loaded';
+        return;
+      }
+      SH.exams = Array.isArray(res.data) ? res.data : [];
+      SH.examsStatus = 'loaded';
+    } catch (e) {
+      if (owner !== uid() || gen !== stHomeGen) return;
+      SH.exams = [];
+      SH.examsStatus = 'error';
+      SH.examsError = P1.friendlyPhase1RpcError(e) || 'تعذر تحميل الاختبارات حالياً';
+    }
+  }
 
   function readStudentSnapshot() {
     try {
@@ -153,23 +331,22 @@
   async function loadStudentHome(force = false) {
     const owner = uid();
     if (!owner || role() !== 'student') return;
-    if (SH.ownerId !== owner) {
-      SH.ownerId = owner;
-      SH.summary = readStudentSnapshot();
-      SH.status = SH.summary ? 'loaded' : 'idle';
-      SH.error = '';
-    }
+    if (SH.ownerId !== owner) resetStudentHomeState(owner);
     if (!online()) {
       SH.status = SH.summary ? 'loaded' : 'error';
       SH.error = SH.summary ? '' : 'اتصل بالإنترنت لتحميل بياناتك لأول مرة.';
       return;
     }
     if (SH.status === 'loading' && !force) return;
+    const gen = ++stHomeGen;
+    const isStale = () => owner !== uid() || gen !== stHomeGen;
     SH.status = SH.summary ? 'loaded' : 'loading';
     SH.error = '';
+    SH.overviewError = '';
+    SH.rankError = '';
     try {
       const chRes = await db.rpc('guardian_children');
-      if (owner !== uid()) return;
+      if (isStale()) return;
       if (chRes.error) throw chRes.error;
       const children = Array.isArray(chRes.data) ? chRes.data : [];
       if (!children.length) {
@@ -182,55 +359,190 @@
       const sid = String(me.student_id || me.id || '');
       const monthStr = new Date().toISOString().slice(0, 7) + '-01';
       const todayStr = new Date().toISOString().slice(0, 10);
-      const [ovRes, boardRes] = await Promise.all([
-        db.rpc('guardian_child_overview', { p_student_id: sid }),
-        db.rpc('guardian_competition_board_range', { p_student_id: sid, p_from: monthStr, p_to: todayStr }),
-      ]);
-      if (owner !== uid()) return;
-      const ov = ovRes.error ? {} : (ovRes.data || {});
-      const board = !boardRes.error && Array.isArray(boardRes.data) ? boardRes.data : [];
-      const myRankRow = board.find((r) => String(r.student_id) === sid) || null;
+
+      const ovRes = await db.rpc('guardian_child_overview', {
+        p_student_id: sid,
+        p_today: todayStr,
+      });
+      if (isStale()) return;
+
+      const ovNorm = ovRes.error ? null : P1.normalizeStudentOverview(ovRes.data);
+      if (ovRes.error || !ovNorm) {
+        SH.overviewError = ovRes.error
+          ? (P1.friendlyPhase1RpcError(ovRes.error) || 'تعذر تحميل الإحصائيات حالياً')
+          : 'تعذر تحميل الإحصائيات حالياً';
+      }
+
+      const resolvedTrack = String(ovNorm?.trackCode || me.track_code || me.track || 'general_hifz');
+      const boardTrack = resolvedTrack === 'tathbit' ? 'tathbit' : 'hifz';
+      const boardRes = await db.rpc('guardian_competition_board_range', {
+        p_student_id: sid,
+        p_track: boardTrack,
+        p_scope: 'halaqa',
+        p_from: monthStr,
+        p_to: todayStr,
+      });
+      if (isStale()) return;
+
+      let rankNorm = { rank_no: null, rank: null, total_students: null, totalStudents: null, points: null };
+      if (boardRes.error) {
+        SH.rankError = P1.friendlyPhase1RpcError(boardRes.error) || 'تعذر تحميل الترتيب حالياً';
+      } else {
+        rankNorm = P1.normalizeStudentRank(boardRes.data, sid);
+      }
+
       let photoUrl = (state.photoUrls && state.photoUrls[sid]) || '';
-      const photoPath = me.photo_path || ov.photo_path || '';
+      const photoPath = me.photo_path || ovNorm?.photoPath || '';
       if (!photoUrl && photoPath) {
         if (String(photoPath).startsWith('data:image/')) {
           photoUrl = photoPath;
         } else {
           try {
             const sg = await db.storage.from('student-photos').createSignedUrl(photoPath, 3600);
+            if (isStale()) return;
             if (sg.data?.signedUrl) {
               photoUrl = sg.data.signedUrl;
               if (!state.photoUrls) state.photoUrls = {};
               state.photoUrls[sid] = photoUrl;
             }
-          } catch (_e) {}
+          } catch (_e) {
+            if (isStale()) return;
+          }
         }
       }
+
       const summary = {
         studentId: sid,
-        fullName: me.full_name || ov.full_name || state.profile?.full_name || 'طالب',
-        halaqaName: me.halaqa_name || ov.halaqa_name || '',
-        trackCode: me.track_code || ov.track_code || 'general_hifz',
+        fullName: ovNorm?.fullName || me.full_name || state.profile?.full_name || 'طالب',
+        halaqaName: ovNorm?.halaqaName || me.halaqa_name || '',
+        trackCode: resolvedTrack,
         photoPath,
         photoUrl,
-        hifzPages: ov.hifz_pages ?? ov.month_hifz_pages ?? 0,
-        reviewPages: ov.review_pages ?? ov.month_review_pages ?? 0,
-        sardPages: ov.sard_pages ?? ov.month_sard_pages ?? 0,
-        presentDays: ov.present_days ?? ov.month_present ?? 0,
-        absentDays: ov.absent_days ?? ov.month_absent ?? 0,
-        points: ov.points ?? ov.month_points ?? myRankRow?.points ?? 0,
-        rank: myRankRow?.rank ?? null,
-        totalStudents: myRankRow?.total_students ?? (board.length || null),
-        updatedAt: new Date().toISOString(),
+        hifzPages: ovNorm ? ovNorm.hifzPages : null,
+        reviewPages: ovNorm ? ovNorm.reviewPages : null,
+        sardPages: ovNorm ? ovNorm.sardPages : null,
+        tathbitPages: ovNorm ? ovNorm.tathbitPages : null,
+        presentDays: ovNorm ? ovNorm.presentDays : null,
+        absentDays: ovNorm ? ovNorm.absentDays : null,
+        points: ovNorm?.points ?? rankNorm.points ?? null,
+        rank: rankNorm.rank_no,
+        totalStudents: rankNorm.total_students,
+        updatedAt: ovNorm?.updated_at || new Date().toISOString(),
       };
       SH.summary = summary;
       SH.status = 'loaded';
-      writeStudentSnapshot(summary);
+      if (ovNorm && !SH.overviewError) writeStudentSnapshot(summary);
+
+      await Promise.all([
+        fetchStudentMushafErrors(sid, owner, gen),
+        fetchStudentExams(sid, owner, gen),
+      ]);
+      if (isStale()) return;
     } catch (e) {
-      if (owner !== uid()) return;
+      if (isStale()) return;
       SH.error = P1.friendlyPhase1RpcError(e);
       SH.status = SH.summary ? 'loaded' : 'error';
     }
+  }
+
+  function paintMushafErrorsDlg() {
+    let body = '';
+    if (SH.mushafErrorsStatus === 'loading') {
+      body = `<div class="p1-stack">${NX.skeleton(2)}</div>`;
+    } else if (SH.mushafErrorsStatus === 'error') {
+      body = `<div class="p1-stack">
+        ${NX.notice(h(SH.mushafErrorsError || 'تعذر تحميل فهرس أخطاء المصحف حالياً'), 'danger')}
+        ${NX.btn('إعادة المحاولة', { kind: 'outlined', full: true, cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.reloadMushafErrors()' })}
+      </div>`;
+    } else if (!SH.mushafErrors.length) {
+      body = `<div class="p1-stack">
+        <p class="p1-danger-note">لا توجد أخطاء مصحف مسجّلة لك حالياً.</p>
+      </div>`;
+    } else {
+      body = `<div class="p1-glist" role="list" aria-label="فهرس أخطاء المصحف">
+        ${SH.mushafErrors.map((err) => {
+          const loc = [err.surah ? surahLabel(err.surah) : 'موضع غير محدد', err.ayah ? `الآية ${fmtNum(err.ayah)}` : '', err.page ? `ص ${fmtNum(err.page)}` : ''].filter(Boolean).join(' · ');
+          const badgeStyle = err.typeKey === 'mistake' ? 'background:rgba(180,35,24,0.12);color:var(--danger,#b42318)' : '';
+          return `<div class="p1-grow" role="listitem">
+            <div class="p1-gmeta">
+              <b>${h(loc)}</b>
+              <small>${h([err.kindLabel, err.date].filter(Boolean).join(' · '))}</small>
+            </div>
+            <span class="p1-gbadge" style="${badgeStyle}">${h(err.typeLabel)}</span>
+          </div>`;
+        }).join('')}
+      </div>`;
+    }
+    NX.dialog('p1MushafErrDlg', 'فهرس أخطاء المصحف', body, {
+      cls: 'nx-small-dlg',
+      footer: `${NX.btn('إغلاق', { kind: 'text', onclick: "NX.closeDialog('p1MushafErrDlg')" })}`,
+    });
+  }
+
+  async function openMushafErrors() {
+    paintMushafErrorsDlg();
+    const sid = SH.summary?.studentId;
+    if (!sid || !online()) return;
+    if (SH.mushafErrorsStatus === 'idle' || SH.mushafErrorsStatus === 'error') {
+      const owner = uid();
+      const gen = stHomeGen;
+      await fetchStudentMushafErrors(sid, owner, gen);
+      if (owner === uid() && gen === stHomeGen && document.getElementById('p1MushafErrDlg')) {
+        paintMushafErrorsDlg();
+      }
+    }
+  }
+
+  async function reloadMushafErrors() {
+    const sid = SH.summary?.studentId;
+    if (!sid || !online()) return;
+    const owner = uid();
+    const gen = stHomeGen;
+    SH.mushafErrorsStatus = 'loading';
+    paintMushafErrorsDlg();
+    await fetchStudentMushafErrors(sid, owner, gen);
+    if (owner === uid() && gen === stHomeGen && document.getElementById('p1MushafErrDlg')) {
+      paintMushafErrorsDlg();
+    }
+  }
+
+  function studentExamsSectionHtml() {
+    let inner = '';
+    if (SH.examsStatus === 'loading' || SH.examsStatus === 'idle') {
+      inner = NX.skeleton(1);
+    } else if (SH.examsStatus === 'error') {
+      inner = `<div class="p1-stack">
+        ${NX.notice(h(SH.examsError || 'تعذر تحميل الاختبارات حالياً'), 'danger')}
+        ${NX.btn('إعادة المحاولة', { kind: 'outlined', full: true, cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.refreshStudentHome()' })}
+      </div>`;
+    } else if (!SH.exams.length) {
+      inner = `<p class="p1-danger-note">لا توجد اختبارات مسجّلة حالياً.</p>`;
+    } else {
+      inner = `<div class="p1-glist" role="list" aria-label="نتائج الاختبارات">
+        ${SH.exams.map((ex) => {
+          const modeLabel = EXAM_MODE_LABELS[ex.mode] || ex.mode || 'اختبار';
+          const statusLabel = ex.passed === true ? 'ناجح' : (ex.passed === false ? 'لم يجتز' : 'مسجّل');
+          const badgeStyle = ex.passed === false ? 'background:rgba(180,35,24,0.12);color:var(--danger,#b42318)' : '';
+          const meta = [modeLabel, ex.exam_date || '', ex.attempt > 1 ? `المحاولة ${fmtNum(ex.attempt)}` : ''].filter(Boolean).join(' · ');
+          const scoreTxt = ex.score != null ? `${fmtStat(ex.score)}%` : '—';
+          return `<div class="p1-grow" role="listitem">
+            <div class="p1-gmeta">
+              <b>${h(ex.label || 'اختبار')}</b>
+              <small>${h(meta)}</small>
+              ${ex.notes ? `<small>${h(ex.notes)}</small>` : ''}
+            </div>
+            <div class="p1-stack" style="align-items:flex-end;gap:4px;flex-shrink:0">
+              <span class="p1-kpi-val" style="font-size:18px">${h(scoreTxt)}</span>
+              <span class="p1-gbadge" style="${badgeStyle}">${h(statusLabel)}</span>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>`;
+    }
+    return NX.card(`<div class="p1-stack">
+      <h3 style="margin:0">الاختبارات</h3>
+      ${inner}
+    </div>`);
   }
 
   async function studentRetryLink() {
@@ -296,7 +608,7 @@
     }
     if (SH.status === 'error' || !SH.summary) {
       return `<div class="p1-student-home p1-enter">
-        ${NX.notice(h(SH.error || 'تعذر تحميل بيانات الطالب'), 'danger')}
+        ${NX.notice(h(SH.error || 'تعذر تحميل الإحصائيات حالياً'), 'danger')}
         ${NX.btn('إعادة المحاولة', { kind: 'outlined', full: true, cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.refreshStudentHome()' })}
       </div>`;
     }
@@ -305,8 +617,10 @@
     const photoSrc = (state.photoUrls && state.photoUrls[s.studentId]) || s.photoUrl || '';
     const safeSrc = typeof safeImgSrc === 'function' ? safeImgSrc(photoSrc) : (String(photoSrc).startsWith('data:image/') || String(photoSrc).startsWith('https://') ? photoSrc : '');
     const trackLabel = s.trackCode === 'tathbit' ? 'مسار التثبيت' : 'مسار الحفظ العام';
+    const showTathbit = s.trackCode === 'tathbit' || (s.tathbitPages != null && s.tathbitPages > 0);
     const phrase = PHRASE_LIST[Math.floor(Date.now() / 86400000) % PHRASE_LIST.length];
     const sidEsc = h(s.studentId);
+    const errCount = SH.mushafErrorsStatus === 'loaded' && SH.mushafErrors.length ? ` (${fmtNum(SH.mushafErrors.length)})` : '';
 
     return `<div class="p1-student-home p1-enter">
       ${SH.error ? NX.notice(h(SH.error), 'warning') : ''}
@@ -325,16 +639,23 @@
         </div>
       </section>
 
-      <div class="p1-kpi-grid" role="list" aria-label="إحصائيات الشهر">
-        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">الحفظ (صفحات)</span><span class="p1-kpi-val">${fmtNum(s.hifzPages)}</span></div>
-        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">المراجعة (صفحات)</span><span class="p1-kpi-val">${fmtNum(s.reviewPages)}</span></div>
-        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">السرد (صفحات)</span><span class="p1-kpi-val">${fmtNum(s.sardPages)}</span></div>
-        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">النقاط والترتيب</span><span class="p1-kpi-val">${fmtNum(s.points)}</span>${s.rank ? `<span class="p1-kpi-sub">المركز ${fmtNum(s.rank)}${s.totalStudents ? ' من ' + fmtNum(s.totalStudents) : ''}</span>` : ''}</div>
-        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">أيام الحضور</span><span class="p1-kpi-val">${fmtNum(s.presentDays)}</span></div>
-        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">أيام الغياب</span><span class="p1-kpi-val">${fmtNum(s.absentDays)}</span></div>
-      </div>
+      ${SH.overviewError ? NX.card(`<div class="p1-stack">
+        ${NX.notice(h(`تعذر تحميل الإحصائيات حالياً: ${SH.overviewError}`), 'danger')}
+        ${NX.btn('إعادة المحاولة', { kind: 'outlined', full: true, cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.refreshStudentHome()' })}
+      </div>`) : `<div class="p1-kpi-grid" role="list" aria-label="إحصائيات الشهر">
+        ${showTathbit ? `<div class="p1-kpi" role="listitem"><span class="p1-kpi-label">التثبيت (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.tathbitPages)}</span></div>` : ''}
+        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">الحفظ (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.hifzPages)}</span></div>
+        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">المراجعة (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.reviewPages)}</span></div>
+        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">السرد (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.sardPages)}</span></div>
+        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">النقاط والترتيب</span><span class="p1-kpi-val">${fmtStat(s.points)}</span>${s.rank != null ? `<span class="p1-kpi-sub">المركز ${fmtNum(s.rank)}${s.totalStudents != null ? ' من ' + fmtNum(s.totalStudents) : ''}</span>` : (SH.rankError ? `<span class="p1-kpi-sub">الترتيب غير متاح</span>` : '')}</div>
+        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">أيام الحضور</span><span class="p1-kpi-val">${fmtStat(s.presentDays)}</span></div>
+        <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">أيام الغياب</span><span class="p1-kpi-val">${fmtStat(s.absentDays)}</span></div>
+      </div>`}
+
+      ${studentExamsSectionHtml()}
 
       ${NX.card(`<div class="p1-photo-actions">
+        ${NX.btn(`فهرس أخطاء المصحف${errCount}`, { kind: 'tonal', cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.openMushafErrors()' })}
         ${NX.btn('تحديث البيانات', { kind: 'outlined', icon: 'Refresh', cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.refreshStudentHome()' })}
         ${safeSrc ? NX.btn('إزالة الصورة', { kind: 'text', cls: 'p1-btn-press', onclick: `HalaqatiP1UI.removePhoto('${sidEsc}')` }) : ''}
         ${NX.btn('الإعلانات والمنتدى', { kind: 'tonal', cls: 'p1-btn-press', onclick: "go('community')" })}
@@ -363,22 +684,34 @@
     } catch (_e) {}
   }
 
+  async function loadTeacherGradingRules() {
+    const owner = uid();
+    const cached = readCachedGradingRules();
+    if (!owner || !online()) return cached;
+    try {
+      const r = await db.rpc('get_my_grading_rules');
+      if (owner !== uid()) return null;
+      if (!r.error && r.data && typeof r.data === 'object') {
+        const parsed = P1.teacherGradingRulesFromJson(r.data);
+        writeCachedGradingRules(parsed);
+        GR.loaded = true;
+        return parsed;
+      }
+    } catch (_e) {}
+    return cached;
+  }
+
   async function openGradingRules() {
+    const owner = uid();
     GR.err = '';
     GR.tab = 'recitation';
     GR.draft = JSON.parse(JSON.stringify(readCachedGradingRules()));
     paintGradingDlg();
     if (online()) {
-      try {
-        const r = await db.rpc('get_my_grading_rules');
-        if (!r.error && r.data && typeof r.data === 'object') {
-          const parsed = P1.teacherGradingRulesFromJson(r.data);
-          writeCachedGradingRules(parsed);
-          GR.draft = JSON.parse(JSON.stringify(parsed));
-          GR.loaded = true;
-          paintGradingDlg();
-        }
-      } catch (_e) {}
+      const loaded = await loadTeacherGradingRules();
+      if (owner !== uid() || !loaded) return;
+      GR.draft = JSON.parse(JSON.stringify(loaded));
+      if (document.getElementById('p1GradingDlg')) paintGradingDlg();
     }
   }
 
@@ -643,9 +976,12 @@
   window.HalaqatiP1UI = {
     loadStudentHome,
     refreshStudentHome: async () => { await loadStudentHome(true); render(); },
+    openMushafErrors,
+    reloadMushafErrors,
     studentRetryLink,
     pickPhoto,
     removePhoto,
+    loadTeacherGradingRules,
     openGradingRules,
     grTab(tab) { GR.tab = tab; paintGradingDlg(); },
     grField(section, key, val) {

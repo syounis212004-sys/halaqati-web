@@ -1,7 +1,8 @@
-/* Halaqati web 2.86.0 — admin pages: monthly honour awards (RC46) and support & donors (RC48/RC49). */
+/* Halaqati web 2.86.0 — admin pages: monthly honour awards V2 (with RC46 archive fallback) and support & donors (RC48/RC49). */
 (function(){
   'use strict';
   const R=window.RC50,e=R.e,ADM=['admin'];
+  const ymNow=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`};
   const lastMonth=()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`};
   const KINDS=[['teacher','دعم المحفّظين'],['admin','دعم مسؤول النظام'],['hospitality','ضيافة للطلاب'],['award','جوائز الطلاب'],['other','أخرى']];
   const RECS=[['once','مرة واحدة'],['weekly','أسبوعي'],['monthly','شهري']];
@@ -10,12 +11,291 @@
   const opts=(arr,cur)=>arr.map(([v,l])=>`<option value="${e(v)}" ${v===cur?'selected':''}>${e(l)}</option>`).join('');
   const PSTATUS={pledged:'متعهَّد',received:'تم الاستلام',delivered:'سُلّم'};
 
-  // ================= monthly honour awards =================
-  const A=R.aw={month:null,scope:'halaqa'};
-  R.page('awards',{title:'التكريم الشهري',roles:ADM,render:async()=>{
+  // ================= monthly honour awards (V2 + RC46 fallback) =================
+  const A=R.aw={mode:'v2',month:null,scope:'halaqa',v2Month:lastMonth(),v2Halaqa:null,v2Track:null,v2Gen:0,v2Ctx:[],v2Snap:null,v2Rows:[],v2Busy:false};
+  const REGULAR_TRACKS=[['general_hifz','الحفظ العام'],['tathbit','التثبيت'],['attendance','الحضور'],['behavior','السلوك'],['improvement','التحسّن']];
+  const PROGRAM_TRACKS=[['program','البرنامج'],['attendance','الحضور'],['behavior','السلوك'],['improvement','التحسّن']];
+  const tracksForType=t=>t&&t!=='regular'?PROGRAM_TRACKS:REGULAR_TRACKS;
+  const trackLabel=k=>([...REGULAR_TRACKS,...PROGRAM_TRACKS].find(x=>x[0]===k)||[])[1]||k;
+  const METRIC_LABELS={hifz:'الحفظ',sard:'السرد',tathbit:'التثبيت',attendance:'الحضور',absences:'غياب بلا عذر',behavior:'السلوك',quality:'الجودة',exam:'الاختبار',education:'التربوي',improvement:'التحسّن',change_points:'نقاط التحسّن'};
+  const STATE_LABELS={eligible:'مؤهل',ineligible:'غير مؤهل',incomplete:'بيانات ناقصة',excluded:'مستبعد'};
+  const STATUS_LABELS={unavailable:'غير متاح',draft:'مسودة',approved:'معتمد'};
+  const errMap=[
+    ['current month is preliminary','الشهر الحالي أو القادم أولي ولا يمكن اعتماده بعد.'],
+    ['results changed; reload','تغيّرت النتائج على الخادم؛ أعد تحميل الصفحة ثم حاول مجددًا.'],
+    ['reviewed scopes changed; reload','تغيّرت النطاقات المسودة؛ أعد فتح معاينة اعتماد الشهر ثم حاول مجددًا.'],
+    ['archive changed; recompute draft','تغيّرت بيانات الأرشيف بعد الحساب؛ أعد حساب المسودة قبل الاعتماد.'],
+    ['legacy approved month preserved','هذا الشهر معتمد بالنظام السابق (RC46) ومحفوظ دون تعديل.'],
+    ['reopen approved scope first','هذا النطاق معتمد؛ أعد فتحه مع سبب واضح أولًا.'],
+    ['approved scope requires explicit reopen reason','إعادة فتح نطاق معتمد تتطلب سببًا واضحًا (٣ إلى ١٠٠٠ حرف).'],
+    ['scope is not approved','هذا النطاق ليس معتمدًا ولا يحتاج إلى إعادة فتح.'],
+    ['configure policy first','لم تُضبط سياسة التكريم لهذه الحلقة والمسار بعد.'],
+    ['track does not match halaqa','المسار المختار لا يتوافق مع نوع هذه الحلقة.'],
+    ['unsupported track','المسار المختار غير مدعوم.'],
+    ['empty scope','لا توجد نتائج في هذا النطاق للاعتماد.'],
+    ['student outside result scope','الطالب ليس ضمن نتائج هذا التشغيل.'],
+    ['invalid review','بيانات المراجعة غير صالحة؛ تأكد أن السبب بين ٣ و١٠٠٠ حرف.'],
+    ['invalid track','المسار المختار غير صالح.'],
+    ['not allowed','ليست لديك صلاحية تنفيذ هذا الإجراء في هذه الحلقة.']
+  ];
+  const awErr=err=>{
+    const msg=String((err&&err.message)||err||'');
+    const low=msg.toLowerCase();
+    for(const [k,ar] of errMap){if(low.includes(k))return ar}
+    return msg||'تعذر تنفيذ العملية.';
+  };
+  const validMonth=m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(String(m||''));
+  const isPreliminaryMonth=m=>validMonth(m)&&m>=ymNow();
+  const countMissing=rows=>(Array.isArray(rows)?rows:[]).filter(r=>Array.isArray(r?.grade?.missing)&&r.grade.missing.length>0&&r?.grade?.state!=='excluded').length;
+  const reasonLen=v=>String(v==null?'':v).trim().length;
+  const reasonOk=v=>{const n=reasonLen(v);return n>=3&&n<=1000};
+  const labelList=arr=>(Array.isArray(arr)?arr:[]).map(k=>METRIC_LABELS[k]||k).join('، ');
+  const normRunId=v=>{if(v==null||v==='')return null;const n=Number(v);return Number.isSafeInteger(n)?n:v};
+  const scopeParams=()=>({p_month:A.v2Month+'-01',p_halaqa:A.v2Halaqa,p_track:A.v2Track});
+  const modalState={onOk:null,id:null,busy:false};
+  const openReasonModal=({id,title,intro,warnHtml,okLabel,danger,placeholder,onOk})=>{
+    modalState.onOk=onOk;modalState.id=id;modalState.busy=false;
+    const body=`${intro?`<p class="dn-muted">${e(intro)}</p>`:''}${warnHtml||''}
+      <label class="dn-field"><span>السبب (٣ إلى ١٠٠٠ حرف)</span><textarea id="${e(id)}Reason" rows="3" maxlength="1000" placeholder="${e(placeholder||'اكتب سببًا واضحًا يُوثّق في سجل المراجعة…')}" oninput="RC50.awV2ReasonInput('${e(id)}')"></textarea></label>
+      <small id="${e(id)}Hint" class="dn-muted" aria-live="polite">0 / 1000 — الحد الأدنى ٣ أحرف</small>
+      <div id="${e(id)}Err" class="dn-alert" hidden role="alert"></div>`;
+    const foot=`<button type="button" class="dn-btn text" onclick="RC50.closeSheet('${e(id)}')">إلغاء</button><button type="button" id="${e(id)}Ok" class="dn-btn${danger?' danger':''}" disabled aria-disabled="true" onclick="RC50.awV2ReasonSubmit('${e(id)}')">${e(okLabel||'تأكيد')}</button>`;
+    R.sheet(id,title,body,foot);
+    setTimeout(()=>{const t=document.getElementById(id+'Reason');if(t)t.focus()},30);
+  };
+  R.awV2ReasonInput=id=>{
+    const t=document.getElementById(id+'Reason'),h=document.getElementById(id+'Hint'),b=document.getElementById(id+'Ok'),er=document.getElementById(id+'Err');
+    if(!t)return;
+    const n=reasonLen(t.value),ok=n>=3&&n<=1000;
+    if(h){h.textContent=ok?`${n} / 1000 — جاهز`:(n<3?`${n} / 1000 — الحد الأدنى ٣ أحرف`:`${n} / 1000 — تجاوز الحد الأقصى`);h.className=ok?'dn-ok':'dn-muted'}
+    if(b&&!modalState.busy){b.disabled=!ok;b.setAttribute('aria-disabled',ok?'false':'true')}
+    if(er)er.hidden=true;
+  };
+  R.awV2ReasonSubmit=async id=>{
+    if(modalState.busy||modalState.id!==id||typeof modalState.onOk!=='function')return;
+    const t=document.getElementById(id+'Reason'),b=document.getElementById(id+'Ok'),er=document.getElementById(id+'Err');
+    const reason=String(t?t.value:'').trim();
+    if(!reasonOk(reason)){R.awV2ReasonInput(id);return}
+    modalState.busy=true;
+    if(b){b.disabled=true;b.classList.add('dn-busy')}
+    try{
+      await modalState.onOk(reason);
+      modalState.busy=false;
+      R.closeSheet(id);
+    }catch(err){
+      modalState.busy=false;
+      const msg=awErr(err);
+      if(er){er.textContent=msg;er.hidden=false}
+      if(b){b.classList.remove('dn-busy');b.disabled=false;b.setAttribute('aria-disabled','false')}
+      R.toast(msg);
+    }
+  };
+  // Exposed for pure contract tests without touching runtime globals.
+  R.awV2Helpers={awErr,isPreliminaryMonth,tracksForType,trackLabel,countMissing,reasonOk,validMonth,normRunId};
+
+  const renderV2=async seg=>{
+    const gen=++A.v2Gen;
+    const rawCtx=await R.rpc('rc_awards_v2_context');
+    if(gen!==A.v2Gen)return '';
+    const scopes=(Array.isArray(rawCtx)?rawCtx:[]).filter(c=>c&&(c.role==='admin'||c.role==='staff'));
+    A.v2Ctx=scopes;
+    if(!validMonth(A.v2Month))A.v2Month=lastMonth();
+    if(!scopes.length)return `${seg}${R.card(R.empty('لا توجد حلقات مفعّلة متاحة لك في نظام التكريم V2.'))}`;
+    let cur=scopes.find(c=>c.id===A.v2Halaqa);
+    if(!cur){cur=scopes[0];A.v2Halaqa=cur.id}
+    const tracks=tracksForType(cur.type);
+    if(!tracks.some(t=>t[0]===A.v2Track))A.v2Track=tracks[0][0];
+    const reqMonth=A.v2Month,reqHalaqa=A.v2Halaqa,reqTrack=A.v2Track,isAdmin=cur.role==='admin',anyAdmin=scopes.some(c=>c.role==='admin');
+    let snap=null,snapErr=null;
+    try{snap=await R.rpc('rc_awards_v2_snapshot',{p_month:reqMonth+'-01',p_halaqa:reqHalaqa,p_track:reqTrack})}
+    catch(err){snapErr=err}
+    if(gen!==A.v2Gen||A.v2Month!==reqMonth||A.v2Halaqa!==reqHalaqa||A.v2Track!==reqTrack)return '';
+    A.v2Snap=snap||null;
+    const rows=Array.isArray(snap?.rows)?snap.rows:[];
+    A.v2Rows=rows;
+    const status=snap?.status||'unavailable';
+    const prelim=isPreliminaryMonth(reqMonth);
+    const missingCount=countMissing(rows);
+    const needsRecompute=!!snap?.needs_recompute;
+    const runId=snap?.run_id!=null?snap.run_id:null;
+    const filters=R.card(`<div class="dn-two">
+        <label class="dn-field"><span>الشهر</span><input id="awV2Month" type="month" value="${e(reqMonth)}" onchange="RC50.awV2SetMonth(this.value)"></label>
+        <label class="dn-field"><span>الحلقة</span><select id="awV2Halaqa" onchange="RC50.awV2SetHalaqa(this.value)">${opts(scopes.map(s=>[s.id,s.name]),reqHalaqa)}</select></label>
+      </div>
+      <label class="dn-field"><span>المسار</span><select id="awV2Track" onchange="RC50.awV2SetTrack(this.value)">${opts(tracks,reqTrack)}</select></label>`);
+    if(snapErr)return `${seg}${filters}${R.card(`<div class="dn-alert" role="alert">${e(awErr(snapErr))}</div><div class="dn-actions">${R.btn('إعادة المحاولة','render()','tonal')}</div>`)}`;
+    const badges=`<div class="dn-chips">
+        <span class="dn-badge ${status==='approved'?'on':''}">${e(STATUS_LABELS[status]||status)}</span>
+        ${needsRecompute?'<span class="dn-badge" role="status">يحتاج إعادة حساب</span>':''}
+        ${runId!=null?`<span class="dn-badge">رقم التشغيل: #${e(runId)}</span>`:''}
+        ${snap?.policy_version!=null?`<span class="dn-badge">السياسة: v${e(snap.policy_version)}</span>`:''}
+        ${missingCount>0?`<span class="dn-badge" role="status">بيانات ناقصة: ${R.num(missingCount)}</span>`:''}
+      </div>`;
+    const alerts=[
+      prelim?'<div class="dn-alert" role="note">هذا الشهر أولي (حالي أو مستقبلي). يمكنك الحساب والمراجعة لكن لا يمكن الاعتماد النهائي إلا بعد إغلاق الشهر.</div>':'',
+      needsRecompute?'<div class="dn-alert" role="alert">تغيّرت بيانات الأرشيف أو فئات الطلاب منذ آخر حساب. أعد الحساب قبل الاعتماد.</div>':'',
+      missingCount>0&&status==='draft'&&!prelim?`<div class="dn-alert" role="alert">يوجد ${R.num(missingCount)} طالب/طلاب ببيانات ناقصة في هذا الشهر المغلق. الاعتماد ممكن استثنائيًا مع ذكر السبب في سجل المراجعة.</div>`:''
+    ].filter(Boolean).join('');
+    const approveDisabled=prelim||needsRecompute||!rows.length;
+    const approveLabel=missingCount>0?'اعتماد استثنائي بسبب':'اعتماد النطاق';
+    const computeLabel=status==='approved'?'إعادة فتح وإعادة حساب':(status==='draft'?'إعادة حساب':'حساب النطاق');
+    const actionBtns=[
+      isAdmin?R.btn(computeLabel,'RC50.awV2Compute()',status==='approved'?'tonal':''):'',
+      isAdmin&&status==='draft'?R.btn(approveLabel,'RC50.awV2Approve()','',approveDisabled):'',
+      anyAdmin?R.btn('اعتماد الشهر كاملاً','RC50.awV2MonthPreview()','tonal'):''
+    ].filter(Boolean).join('');
+    const meta=snap?.computed_at?`<small class="dn-muted">آخر حساب: <bdi dir="ltr">${e(String(snap.computed_at).slice(0,16).replace('T',' '))}</bdi></small>`:'';
+    const header=R.card(`<div class="dn-sec"><div><small class="dn-gold">${e(R.monthLabel(reqMonth))} · ${e(cur.name)}</small><h3>${e(trackLabel(reqTrack))}</h3></div></div>${badges}${meta}${alerts}<div class="dn-actions">${actionBtns}</div>`);
+    const rowsHtml=rows.length?rows.map((r,i)=>{
+      const g=r.grade||{},st=g.state||'',m=r.metrics||{},isEx=st==='excluded';
+      const scoreTxt=typeof g.score==='number'?R.score(g.score):'<bdi dir="ltr">—</bdi>';
+      const mParts=Object.entries(m).filter(([k,v])=>v!=null&&typeof v!=='object'&&METRIC_LABELS[k]).map(([k,v])=>{
+        const val=k==='absences'?R.num(v):k==='change_points'?R.num(v):R.pct(v,false);
+        return `${METRIC_LABELS[k]} ${val}`;
+      });
+      const missTxt=Array.isArray(g.missing)&&g.missing.length?`<small class="dn-gold">بيانات ناقصة: ${e(labelList(g.missing))}</small>`:'';
+      const unmetTxt=Array.isArray(g.unmet)&&g.unmet.length?`<small class="dn-muted">شروط غير مستوفاة: ${e(labelList(g.unmet))}</small>`:'';
+      const exTxt=isEx&&g.exclusion_reason?`<small class="dn-muted">سبب الاستبعاد: ${e(g.exclusion_reason)}</small>`:'';
+      const catNote=r.category_stale?` · الفئة الحالية: ${e(r.current_category_name||'بدون فئة')}`:'';
+      const rowBtns=[
+        isAdmin&&status==='draft'?(isEx?R.btn('استعادة',`RC50.awV2RowAction(${i},'restore')`,'tonal'):R.btn('استبعاد',`RC50.awV2RowAction(${i},'exclude')`,'text danger')):'',
+        runId!=null?R.btn('اقتراح',`RC50.awV2RowAction(${i},'suggest')`,'text'):''
+      ].filter(Boolean).join('');
+      const badgeCls=r.winner?'on':'';
+      return `<div class="dn-win">
+        <div class="dn-row between">
+          <div class="dn-row"><span class="dn-av ${r.rank&&r.rank<=3?'m'+r.rank:''}">${r.rank?R.medal(r.rank):'—'}</span><div><b>${e(r.name)}</b><small>${e(r.category_name||'بدون فئة')}${catNote} · ${scoreTxt}</small></div></div>
+          <span class="dn-badge ${badgeCls}">${e(r.winner?'فائز':(STATE_LABELS[st]||st||'—'))}</span>
+        </div>
+        ${mParts.length?`<small class="dn-muted">${e(mParts.join(' · '))}</small>`:''}
+        ${missTxt}${unmetTxt}${exTxt}
+        ${rowBtns?`<div class="dn-actions">${rowBtns}</div>`:''}
+      </div>`;
+    }).join(''):R.empty(status==='unavailable'?'لم يُحسب هذا النطاق بعد. اضغط «حساب النطاق» لإنشاء مسودة.':'لا توجد نتائج مسجّلة في هذا التشغيل.');
+    return `${seg}${filters}${header}${R.card(`<h3>نتائج النطاق (${R.num(rows.length)})</h3>${rowsHtml}`)}`;
+  };
+
+  R.awMode=m=>{A.mode=m==='rc46'?'rc46':'v2';A.v2Gen++;render()};
+  R.awV2SetMonth=m=>{if(!validMonth(m))return;A.v2Month=m;A.v2Snap=null;A.v2Gen++;render()};
+  R.awV2SetHalaqa=id=>{
+    A.v2Halaqa=id;
+    const c=A.v2Ctx.find(x=>x.id===id);
+    const ts=tracksForType(c?.type);
+    if(!ts.some(t=>t[0]===A.v2Track))A.v2Track=ts[0][0];
+    A.v2Snap=null;A.v2Gen++;render();
+  };
+  R.awV2SetTrack=t=>{A.v2Track=t;A.v2Snap=null;A.v2Gen++;render()};
+
+  R.awV2Compute=async()=>{
+    if(A.v2Busy||!A.v2Halaqa||!A.v2Track)return;
+    const snap=A.v2Snap,expected=normRunId(snap?.run_id),curStatus=snap?.status||'unavailable';
+    if(curStatus==='approved'){
+      openReasonModal({
+        id:'awV2Reopen',
+        title:'إعادة فتح وإعادة حساب النطاق',
+        intro:`النطاق معتمد حاليًا (رقم التشغيل #${expected}). إعادة الحساب ستفتح مسودة جديدة وتوثّق السبب في سجل المراجعة.`,
+        okLabel:'إعادة فتح وحساب',
+        danger:true,
+        placeholder:'مثال: تصحيح رصد حضور جلسة بتاريخ …',
+        onOk:async reason=>{
+          await R.rpc('rc_awards_v2_compute',{...scopeParams(),p_expected:expected,p_reopen_reason:reason});
+          R.toast('أُعيد فتح النطاق وحُسبت مسودة جديدة');
+          render();
+        }
+      });
+      return;
+    }
+    A.v2Busy=true;
+    try{
+      await R.rpc('rc_awards_v2_compute',{...scopeParams(),p_expected:expected,p_reopen_reason:null});
+      R.toast('تم حساب النطاق بنجاح');
+      render();
+    }catch(err){R.toast(awErr(err))}
+    finally{A.v2Busy=false}
+  };
+
+  R.awV2Approve=()=>{
+    const snap=A.v2Snap;
+    if(!snap||snap.status!=='draft'||snap.run_id==null)return R.toast('احسب مسودة أولًا قبل الاعتماد.');
+    if(isPreliminaryMonth(A.v2Month))return R.toast('الشهر الحالي أو القادم أولي ولا يمكن اعتماده بعد.');
+    if(snap.needs_recompute)return R.toast('تغيّرت البيانات أو الفئات؛ أعد الحساب قبل الاعتماد.');
+    const missing=countMissing(A.v2Rows),expected=normRunId(snap.run_id);
+    const halName=(A.v2Ctx.find(c=>c.id===A.v2Halaqa)||{}).name||'';
+    const warn=missing>0?`<div class="dn-alert" role="alert">تحذير: يوجد ${R.num(missing)} طالب/طلاب ببيانات ناقصة. يُسمح بالاعتماد الاستثنائي لهذا الشهر المغلق بشرط تدوين السبب (٣–١٠٠٠ حرف) لتوثيقه في سجل المراجعة.</div>`:'';
+    openReasonModal({
+      id:'awV2Approve',
+      title:missing>0?'اعتماد استثنائي بسبب':'اعتماد النطاق',
+      intro:`${R.monthLabel(A.v2Month)} · ${halName} · ${trackLabel(A.v2Track)} · تشغيل #${expected}`,
+      warnHtml:warn,
+      okLabel:missing>0?'اعتماد استثنائي':'اعتماد النطاق',
+      danger:missing>0,
+      placeholder:missing>0?'مثال: اعتماد استثنائي لعدم اكتمال رصد الاختبار الشهري في …':'مثال: مراجعة كاملة ومطابقة السجلات المعتمدة',
+      onOk:async reason=>{
+        await R.rpc('rc_awards_v2_review',{...scopeParams(),p_expected:expected,p_action:'approve',p_student:null,p_reason:reason});
+        R.toast(missing>0?'تم الاعتماد الاستثنائي وتوثيق السبب':'تم اعتماد النطاق بنجاح');
+        render();
+      }
+    });
+  };
+
+  R.awV2RowAction=(i,action)=>{
+    const row=A.v2Rows[i],snap=A.v2Snap;
+    if(!row||!snap||snap.run_id==null)return;
+    const expected=normRunId(snap.run_id);
+    const labels={exclude:['استبعاد الطالب','استبعاد',true,'اكتب سبب الاستبعاد…','تم استبعاد الطالب وإعادة الحساب'],
+      restore:['استعادة الطالب','استعادة',false,'اكتب سبب الاستعادة…','تمت استعادة الطالب وإعادة الحساب'],
+      suggest:['تقديم اقتراح مراجعة','إرسال الاقتراح',false,'اكتب اقتراحك أو ملاحظتك على هذا الطالب…','تم إرسال الاقتراح للمراجعة']};
+    const cfg=labels[action];if(!cfg)return;
+    openReasonModal({
+      id:'awV2RowAct',
+      title:`${cfg[0]}: ${row.name}`,
+      intro:`${R.monthLabel(A.v2Month)} · ${trackLabel(A.v2Track)} · تشغيل #${expected}`,
+      okLabel:cfg[1],
+      danger:cfg[2],
+      placeholder:cfg[3],
+      onOk:async reason=>{
+        await R.rpc('rc_awards_v2_review',{...scopeParams(),p_expected:expected,p_action:action,p_student:row.student_id,p_reason:reason});
+        R.toast(cfg[4]);
+        render();
+      }
+    });
+  };
+
+  R.awV2MonthPreview=async()=>{
+    if(!validMonth(A.v2Month))return;
+    const reqMonth=A.v2Month,gen=A.v2Gen;
+    let preview;
+    try{preview=await R.rpc('rc_awards_v2_month_review',{p_month:reqMonth+'-01',p_expected:null,p_reason:null})}
+    catch(err){return R.toast(awErr(err))}
+    if(gen!==A.v2Gen||A.v2Month!==reqMonth)return;
+    const scopes=Array.isArray(preview?.scopes)?preview.scopes:[];
+    if(!scopes.length)return R.toast('لا توجد نطاقات مسودة جاهزة للاعتماد في هذا الشهر.');
+    const ids=scopes.map(s=>normRunId(s.id));
+    const totalMissing=scopes.reduce((sum,s)=>sum+(Number(s.missing)||0),0);
+    const listHtml=scopes.map(s=>`<div class="dn-win"><div class="dn-row between"><div><b>${e(s.halaqa_name||'حلقة')}</b><small>${e(trackLabel(s.track))} · تشغيل #${e(s.id)}</small></div>${Number(s.missing)>0?`<span class="dn-badge">ناقص: ${R.num(s.missing)}</span>`:'<span class="dn-badge on">مكتمل</span>'}</div></div>`).join('');
+    const warn=isPreliminaryMonth(reqMonth)
+      ?'<div class="dn-alert" role="alert">هذا الشهر أولي (حالي أو قادم)؛ سيرفض الخادم الاعتماد النهائي حتى ينتهي الشهر.</div>'
+      :(totalMissing>0?`<div class="dn-alert" role="alert">تحذير: يوجد إجمالي ${R.num(totalMissing)} سجل ببيانات ناقصة عبر النطاقات التالية. يُوثَّق سبب الاعتماد الاستثنائي لكل نطاق.</div>`:'');
+    openReasonModal({
+      id:'awV2MonthOk',
+      title:`اعتماد شهر ${R.monthLabel(reqMonth)} كاملاً (${R.num(scopes.length)} نطاقات)`,
+      intro:'راجع جميع النطاقات المسودة أدناه قبل التأكيد. أي تغيير متزامن سيُبطل العملية لحماية البيانات.',
+      warnHtml:`${warn}${listHtml}`,
+      okLabel:totalMissing>0?'اعتماد استثنائي للجميع':'اعتماد جميع النطاقات',
+      danger:totalMissing>0,
+      placeholder:'اكتب سبب اعتماد الشهر (٣ إلى ١٠٠٠ حرف)…',
+      onOk:async reason=>{
+        const res=await R.rpc('rc_awards_v2_month_review',{p_month:reqMonth+'-01',p_expected:ids,p_reason:reason});
+        R.toast(`تم اعتماد ${R.num(res?.approved!=null?res.approved:ids.length)} نطاقات بنجاح`);
+        render();
+      }
+    });
+  };
+
+  const renderRc46=async seg=>{
     const months=await R.rpc('rc46_award_months');
-    const info=R.card(`<h3>الدرجة من ١٠٠</h3><p class="dn-muted">حفظ ٤٠ · سرد ٣٠ · حضور ١٠ · سلوك ١٠ · جودة التسميع ١٠. الشروط: حفظ أكثر من ٩٠٪ وسرد ١٠٠٪ وغياب بلا عذر لا يزيد على جلستين. عند التساوي: الصفحات ثم الجودة ثم السلوك ثم الحضور.</p>`);
-    if(!months.length)return `${info}${R.card(R.empty('لم يُحسب أي شهر بعد. يُحسب تلقائيًا فجر اليوم الأول من كل شهر، أو اضغط «حساب الشهر الماضي».')+`<div class="dn-actions">${R.btn('حساب الشهر الماضي','RC50.awCompute(\''+lastMonth()+'\')')}</div>`)}`;
+    const info=R.card(`<h3>التكريم السابق (RC46) · الدرجة من ١٠٠</h3><p class="dn-muted">حفظ ٤٠ · سرد ٣٠ · حضور ١٠ · سلوك ١٠ · جودة التسميع ١٠. الشروط: حفظ أكثر من ٩٠٪ وسرد ١٠٠٪ وغياب بلا عذر لا يزيد على جلستين. عند التساوي: الصفحات ثم الجودة ثم السلوك ثم الحضور.</p>`);
+    if(!months.length)return `${seg}${info}${R.card(R.empty('لم يُحسب أي شهر بعد في الأرشيف السابق (RC46).')+`<div class="dn-actions">${R.btn('حساب الشهر الماضي','RC50.awCompute(\''+lastMonth()+'\')')}</div>`)}`;
     const keys=months.map(m=>String(m.month).slice(0,7));
     if(!A.month||!keys.includes(A.month))A.month=keys[0];
     const status=(months.find(m=>String(m.month).slice(0,7)===A.month)||{}).status;
@@ -30,8 +310,13 @@
         <div class="dn-actions">${draft?R.btn('استبعاد',`RC50.awExclude(${i})`,'text'):''}${status==='approved'&&w.rank===1?R.btn('إصدار شهادة','RC50.awCert()','tonal'):''}</div></div>`}).join('');
       const miss=!ws.length&&g.best_miss?`<div class="dn-alert">لا شهادة لهذه المجموعة: لم يستوفِ أي طالب الشروط. أقرب طالب: ${e(g.best_miss.name)} (${R.num(g.best_miss.score)}) — ${e(g.best_miss.reason||'')}</div>`:(!ws.length?'<div class="dn-alert">لا شهادة لهذه المجموعة: لم يستوفِ أي طالب الشروط.</div>':'');
       return R.card(`<div class="dn-sec"><h3>${e(title)}</h3><small class="dn-muted">${g.students} طالبًا</small></div>${miss}${winners}`)}).join('');
-    return `${info}<div class="dn-pills-row">${R.pills(keys.map(k=>{const m=months.find(x=>String(x.month).slice(0,7)===k);return [k,R.monthLabel(k)+' · '+(m.status==='approved'?'معتمد':'مسودة')]}),A.month,'RC50.awMonth')}</div>${R.seg([['halaqa','كل حلقة على حدة'],['category','الفئة عبر كل الحلقات']],A.scope,'RC50.awScope')}
+    return `${seg}${info}<div class="dn-pills-row">${R.pills(keys.map(k=>{const m=months.find(x=>String(x.month).slice(0,7)===k);return [k,R.monthLabel(k)+' · '+(m.status==='approved'?'معتمد':'مسودة')]}),A.month,'RC50.awMonth')}</div>${R.seg([['halaqa','كل حلقة على حدة'],['category','الفئة عبر كل الحلقات']],A.scope,'RC50.awScope')}
       <div class="dn-actions">${draft?R.btn('إعادة الحساب','RC50.awCompute(\''+A.month+'\')','tonal')+R.btn('اعتماد الشهر','RC50.awApprove()'):'<span class="dn-badge on">معتمد · ظاهر للمانح</span>'}</div>${groupHtml||R.card(R.empty('لا توجد نتائج لهذا الشهر.'))}`;
+  };
+
+  R.page('awards',{title:'التكريم الشهري',roles:ADM,render:async()=>{
+    const seg=R.seg([['v2','التكريم الشهري V2'],['rc46','التكريم السابق (RC46)']],A.mode,'RC50.awMode');
+    return A.mode==='rc46'?renderRc46(seg):renderV2(seg);
   }});
   R.awMonth=m=>{A.month=m;render()};
   R.awScope=s=>{A.scope=s;render()};
@@ -41,6 +326,7 @@
   R.awExclude=i=>{const w=R.cache.awW[i];R.cache.awX=w;R.sheet('dnExclude','استبعاد '+w.name,`<label class="dn-field"><span>سبب الاستبعاد (٣ أحرف فأكثر)</span><input id="dnXReason" type="text"></label>`,R.btn('استبعاد','RC50.awExcludeDo()'))};
   R.awExcludeDo=async()=>{const r=document.getElementById('dnXReason').value.trim();if(r.length<3)return R.toast('اكتب السبب');try{await R.rpc('rc46_exclude_award',{p_month:A.month+'-01',p_student:R.cache.awX.student_id,p_reason:r});R.closeSheet('dnExclude');R.toast('تم الاستبعاد وإعادة الترتيب');render()}catch(err){R.toast(err.message)}};
   R.awCert=()=>{R.toast('افتح صفحة الشهادات واختر نوع «ترتيب» والشهر والفئة');go('certificates')};
+
 
   // ================= support & donors =================
   const S=R.sp={tab:'cards'};

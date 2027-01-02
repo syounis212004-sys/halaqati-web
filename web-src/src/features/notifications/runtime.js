@@ -39,7 +39,19 @@ async function refreshNotifications({silent=true}={}){
       !aux?Promise.resolve(null):db.from('notification_preferences').select('*').eq('user_id',state.user.id).maybeSingle()
     ]);
     if(mine.error)throw mine.error;
-    state.notifications=mine.data||[];
+    const dedup=new Map(),unkeyed=[];
+    for(const row of (mine.data||[])){
+      if(!row)continue;
+      const k=row.source_key||row.id;
+      if(k==null||k===''){unkeyed.push(row);continue}
+      const prev=dedup.get(k);
+      if(!prev)dedup.set(k,row);
+      else{
+        const newer=String(row.created_at||'')>String(prev.created_at||'');
+        dedup.set(k,{...(newer?row:prev),dupCount:(prev.dupCount||1)+1});
+      }
+    }
+    state.notifications=[...dedup.values(),...unkeyed].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
     if(aux){state.sentNotifications=sent?.data||[];notificationAuxAt=Date.now()}
     state.notificationUnread=state.notifications.filter(x=>!x.read_at).length;
     {const key=(state.notifications[0]?.id||'')+'|'+state.notificationUnread;if(key===notificationTopKey)notificationPollStreak++;else{notificationPollStreak=0;notificationTopKey=key}}

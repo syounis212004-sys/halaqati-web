@@ -11,7 +11,16 @@ const mst=()=>window.RC27&&RC27.master||null;
 const allStudents=()=>(mst()&&mst().students)||state.students||[];
 const stActive=s=>s&&s.status!=='withdrawn';
 const isDesk=()=>document.documentElement.getAttribute('data-view')==='desktop';
-const err=e=>String((e&&e.message)||e||'');
+const err=e=>{
+  const msg=String((e&&e.message)||e||''),code=String((e&&e.code)||''),low=`${code} ${msg} ${String((e&&e.details)||'')}`.toLowerCase();
+  if(code==='23503'||/\b23503\b/.test(low)||low.includes('violates foreign key constraint')||low.includes('still referenced')){
+    return /still referenced|update or delete on table/i.test(low)
+      ?'لا يمكن الحذف لأن هذا السجل مرتبط ببيانات أخرى (طلاب أو جلسات أو تقارير)'
+      :'القيمة المرجعية غير موجودة أو تم حذفها';
+  }
+  if(code==='23505'||/\b23505\b/.test(low)||low.includes('duplicate key value'))return 'هذا السجل مسجّل مسبقاً';
+  return msg;
+};
 const todayStr=()=>typeof today==='function'?today():new Date().toISOString().slice(0,10);
 const monthStr=()=>typeof monthStart==='function'?monthStart():todayStr().slice(0,8)+'01';
 const addMonthStr=()=>{const d=new Date();d.setMonth(d.getMonth()+1);return d.toISOString().slice(0,10)};

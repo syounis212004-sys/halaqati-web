@@ -376,3 +376,109 @@ export function resolveWordInkHit(point, boxes) {
   }
   return Number.isFinite(sep) && bestDist < sep * 0.48 ? best : -1;
 }
+
+/* ---------------------------------------------------------------------
+   V2.1 Task 1.3 (F08, F11/G05), Task 2.1 (G04) & Backlog G14 helpers
+   --------------------------------------------------------------------- */
+
+/** Guard against stale async responses and account switches (F08 / T03 / R09). */
+export function isCurrentRequestGuard({ requestUid, currentUid, requestSeq, currentSeq, dialogOpen = true } = {}) {
+  const reqU = String(requestUid ?? '').trim();
+  const curU = String(currentUid ?? '').trim();
+  if (!reqU || !curU || reqU !== curU) return false;
+  if (!Number.isInteger(requestSeq) || !Number.isInteger(currentSeq) || requestSeq !== currentSeq) return false;
+  return Boolean(dialogOpen);
+}
+
+/** Deduplicate paginated rows by id while preserving order (F11 / G05 / T18 / R10). */
+export function mergePaginatedById(existing, incoming) {
+  const out = [];
+  const seen = new Set();
+  const pushItem = (it) => {
+    if (!it || typeof it !== 'object') return;
+    const id = it.id != null ? String(it.id).trim() : '';
+    if (id) {
+      if (seen.has(id)) return;
+      seen.add(id);
+    }
+    out.push(it);
+  };
+  if (Array.isArray(existing)) for (const it of existing) pushItem(it);
+  if (Array.isArray(incoming)) for (const it of incoming) pushItem(it);
+  return out;
+}
+
+/**
+ * Safely drain cursor-paginated RPC pages ({ items, next_cursor: { created_at, id } | null }).
+ * Stops on null cursor, empty page, repeated cursor, abort signal, or maxPages cap.
+ */
+export async function fetchAllCursorPages(
+  fetchPage,
+  { pageSize = 30, maxPages = 20, initialCursor = null, initialItems = [] } = {},
+) {
+  if (typeof fetchPage !== 'function') throw new TypeError('fetchPage must be a function');
+  const limit = Math.max(1, Math.trunc(Number(pageSize) || 30));
+  const cap = Math.max(1, Math.trunc(Number(maxPages) || 20));
+  let items = mergePaginatedById([], initialItems);
+  let cursor = initialCursor && initialCursor.created_at && initialCursor.id
+    ? { created_at: initialCursor.created_at, id: initialCursor.id }
+    : null;
+  const seenCursors = new Set();
+  if (cursor) seenCursors.add(`${cursor.created_at}|${cursor.id}`);
+  let pagesFetched = 0;
+
+  while (pagesFetched < cap) {
+    const res = await fetchPage({ limit, cursor });
+    if (res && res.aborted) {
+      return { items, nextCursor: cursor, pagesFetched, aborted: true, exhausted: false };
+    }
+    const pageItems = Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []);
+    items = mergePaginatedById(items, pageItems);
+    pagesFetched += 1;
+
+    const next = res?.next_cursor || res?.nextCursor || null;
+    if (!pageItems.length || !next || !next.created_at || !next.id) {
+      return { items, nextCursor: null, pagesFetched, aborted: false, exhausted: true };
+    }
+    const cKey = `${next.created_at}|${next.id}`;
+    if (seenCursors.has(cKey)) {
+      return { items, nextCursor: null, pagesFetched, aborted: false, exhausted: true };
+    }
+    seenCursors.add(cKey);
+    cursor = { created_at: next.created_at, id: next.id };
+  }
+
+  return { items, nextCursor: cursor, pagesFetched, aborted: false, exhausted: false };
+}
+
+/** Strip internal version token (V2 / v2) from user-visible exemption reasons (G14). */
+export function cleanExemptionReason(text) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return '';
+  let cleaned = raw
+    .replace(/\(\s*v2\s*\)/gi, ' ')
+    .replace(/\[\s*v2\s*\]/gi, ' ')
+    .replace(/(^|[\s\-–—·/:,;])v2(?=$|[\s\-–—·/:,;])/gi, '$1 ');
+  cleaned = cleaned
+    .replace(/\s*([\-–—·/])\s*(?=[\-–—·/]|$)/g, ' ')
+    .replace(/^\s*[\-–—·/:,;]+\s*/, '')
+    .replace(/\s*[\-–—·/:,;]+\s*$/, '')
+    .replace(/\s*:\s*/g, ': ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned;
+}
+
+/** Format a concise Arabic label describing a selected glyph focus inside Tilawah Word Lens (G04). */
+export function formatTilawahGlyphFocusLabel(index, codePoint) {
+  const idx = Math.trunc(Number(index));
+  const cp = Number(codePoint);
+  if (!Number.isInteger(idx) || idx < 0 || !Number.isFinite(cp) || cp <= 0) return '';
+  const kind = suggestWordMarkKind(cp);
+  const pos = toArabicDigits(idx + 1);
+  let ch = '';
+  try { ch = String.fromCodePoint(cp); } catch (_e) { ch = ''; }
+  const glyphShown = kind === 'harakah' ? `\u25CC${ch}` : ch;
+  const kindAr = kind === 'harakah' ? 'حركة' : 'حرف';
+  return `${kindAr} ${pos}${glyphShown ? ` (${glyphShown})` : ''}`.slice(0, 80);
+}

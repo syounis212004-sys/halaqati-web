@@ -166,3 +166,155 @@ test('TilawahWordEditor helpers support details, occurrence updates, and single-
   rows = removeTilawahMark(rows, rows[0].mark_id);
   assert.equal(rows.length, 0);
 });
+
+test('F08 / T03 / R09: isCurrentRequestGuard rejects stale sequence, account switch, and closed dialog', async () => {
+  const { isCurrentRequestGuard } = await import('../src/features/phase3/contracts.mjs');
+  assert.equal(isCurrentRequestGuard({ requestUid: 'u1', currentUid: 'u1', requestSeq: 3, currentSeq: 3, dialogOpen: true }), true);
+  assert.equal(isCurrentRequestGuard({ requestUid: 'u1', currentUid: 'u2', requestSeq: 3, currentSeq: 3, dialogOpen: true }), false); // R09 account switch
+  assert.equal(isCurrentRequestGuard({ requestUid: 'u1', currentUid: 'u1', requestSeq: 2, currentSeq: 3, dialogOpen: true }), false); // T03 stale response
+  assert.equal(isCurrentRequestGuard({ requestUid: 'u1', currentUid: 'u1', requestSeq: 3, currentSeq: 3, dialogOpen: false }), false); // dialog closed
+  assert.equal(isCurrentRequestGuard({ requestUid: '', currentUid: 'u1', requestSeq: 1, currentSeq: 1, dialogOpen: true }), false);
+});
+
+test('F11 / G05 / T18 / R10: mergePaginatedById dedups and fetchAllCursorPages loads >30 pending and >60 exemptions', async () => {
+  const { mergePaginatedById, fetchAllCursorPages } = await import('../src/features/phase3/contracts.mjs');
+
+  const merged = mergePaginatedById(
+    [{ id: 'a', v: 1 }, { id: 'b', v: 2 }],
+    [{ id: 'b', v: 99 }, { id: 'c', v: 3 }],
+  );
+  assert.deepEqual(merged, [{ id: 'a', v: 1 }, { id: 'b', v: 2 }, { id: 'c', v: 3 }]);
+
+  // T18: >30 pending requests across 2 cursor pages (with duplicate boundary item)
+  const pendingPages = [
+    {
+      items: Array.from({ length: 30 }, (_, i) => ({ id: `p-${i + 1}`, created_at: `2027-01-01T00:${String(i).padStart(2, '0')}:00Z` })),
+      next_cursor: { created_at: '2027-01-01T00:29:00Z', id: 'p-30' },
+    },
+    {
+      items: [
+        { id: 'p-30', created_at: '2027-01-01T00:29:00Z' }, // dup from boundary
+        ...Array.from({ length: 12 }, (_, i) => ({ id: `p-${i + 31}`, created_at: `2027-01-01T01:${String(i).padStart(2, '0')}:00Z` })),
+      ],
+      next_cursor: null,
+    },
+  ];
+  let pCalls = 0;
+  const pRes = await fetchAllCursorPages(async ({ limit, cursor }) => {
+    assert.equal(limit, 30);
+    if (pCalls === 1) assert.deepEqual(cursor, { created_at: '2027-01-01T00:29:00Z', id: 'p-30' });
+    return pendingPages[pCalls++];
+  }, { pageSize: 30, maxPages: 20 });
+  assert.equal(pRes.items.length, 42);
+  assert.equal(pRes.exhausted, true);
+  assert.equal(pRes.nextCursor, null);
+  assert.equal(pRes.pagesFetched, 2);
+
+  // R10: >60 exemptions across 2 cursor pages (pageSize 50)
+  const exPages = [
+    {
+      items: Array.from({ length: 50 }, (_, i) => ({ id: `e-${i + 1}` })),
+      next_cursor: { created_at: '2027-01-01T02:00:00Z', id: 'e-50' },
+    },
+    {
+      items: Array.from({ length: 25 }, (_, i) => ({ id: `e-${i + 51}` })),
+      next_cursor: null,
+    },
+  ];
+  let eCalls = 0;
+  const eRes = await fetchAllCursorPages(async () => exPages[eCalls++], { pageSize: 50, maxPages: 20 });
+  assert.equal(eRes.items.length, 75);
+  assert.equal(eRes.exhausted, true);
+
+  // Guards: repeated cursor stops cleanly; maxPages cap preserves nextCursor; abort stops cleanly
+  const loopRes = await fetchAllCursorPages(async () => ({
+    items: [{ id: 'same' }],
+    next_cursor: { created_at: '2027-01-01T00:00:00Z', id: 'same' },
+  }), { pageSize: 10, maxPages: 5 });
+  assert.equal(loopRes.pagesFetched, 2);
+  assert.equal(loopRes.exhausted, true);
+
+  let capCall = 0;
+  const capRes = await fetchAllCursorPages(async () => {
+    capCall += 1;
+    return { items: [{ id: `c-${capCall}` }], next_cursor: { created_at: '2027-01-01T00:00:00Z', id: `c-${capCall}` } };
+  }, { pageSize: 1, maxPages: 2 });
+  assert.equal(capRes.exhausted, false);
+  assert.deepEqual(capRes.nextCursor, { created_at: '2027-01-01T00:00:00Z', id: 'c-2' });
+
+  const abortRes = await fetchAllCursorPages(async () => ({ aborted: true }), { pageSize: 30, maxPages: 5 });
+  assert.equal(abortRes.aborted, true);
+  assert.equal(abortRes.items.length, 0);
+});
+
+test('G14: cleanExemptionReason strips internal V2 tokens without mangling Arabic text', async () => {
+  const { cleanExemptionReason } = await import('../src/features/phase3/contracts.mjs');
+  assert.equal(cleanExemptionReason('إعفاء V2 للمشرف'), 'إعفاء للمشرف');
+  assert.equal(cleanExemptionReason('معفى من الرسوم (V2)'), 'معفى من الرسوم');
+  assert.equal(cleanExemptionReason('معفى من الرسوم [v2]'), 'معفى من الرسوم');
+  assert.equal(cleanExemptionReason('v2 - كفالة طالب'), 'كفالة طالب');
+  assert.equal(cleanExemptionReason('حالة خاصة — v2'), 'حالة خاصة');
+  assert.equal(cleanExemptionReason('V2'), '');
+  assert.equal(cleanExemptionReason('معفى بسبب تبرع كريم'), 'معفى بسبب تبرع كريم');
+  assert.equal(cleanExemptionReason(null), '');
+});
+
+test('G04: formatTilawahGlyphFocusLabel formats Arabic letter and harakah positions', async () => {
+  const { formatTilawahGlyphFocusLabel } = await import('../src/features/phase3/contracts.mjs');
+  assert.equal(formatTilawahGlyphFocusLabel(0, 0x0628), 'حرف ١ (ب)');
+  assert.equal(formatTilawahGlyphFocusLabel(2, 0x064E), 'حركة ٣ (◌َ)');
+  assert.equal(formatTilawahGlyphFocusLabel(-1, 0x0628), '');
+});
+
+test('F13 / E06 / T20: resolveDecidedReceiptsState and computePurgeBatchSummary handle errors and 51+ receipts', async () => {
+  const { resolveDecidedReceiptsState, computePurgeBatchSummary } = await import('../src/features/phase5/contracts.mjs');
+
+  // E06: error must never be disguised as empty list
+  const errState = resolveDecidedReceiptsState({ error: { message: 'BOOM' }, data: null }, () => 'خطأ في السجل');
+  assert.equal(errState.ok, false);
+  assert.equal(errState.error, 'خطأ في السجل');
+  assert.deepEqual(errState.items, []);
+
+  const okState = resolveDecidedReceiptsState({ error: null, data: { items: [{ id: 'r1' }] } });
+  assert.equal(okState.ok, true);
+  assert.equal(okState.items.length, 1);
+
+  // T20: 50 purged with 12 remaining must report remaining count and hasMore=true
+  const partial = computePurgeBatchSummary(
+    { purged_count: 50, failed_count: 0, scanned_count: 50 },
+    { error: null, data: Array.from({ length: 12 }, (_, i) => ({ id: `rem-${i}` })) },
+    50,
+  );
+  assert.equal(partial.hasMore, true);
+  assert.equal(partial.remainingCount, 12);
+  assert.match(partial.message, /50/);
+  assert.match(partial.message, /12/);
+
+  // T20: 50 purged and re-query returns full 50 -> 50+ remaining
+  const many = computePurgeBatchSummary(
+    { purged_count: 50, failed_count: 0, scanned_count: 50 },
+    { error: null, data: { items: Array.from({ length: 50 }, (_, i) => ({ id: `rem-${i}` })) } },
+    50,
+  );
+  assert.equal(many.hasMore, true);
+  assert.equal(many.remainingIsAtLeast, true);
+  assert.match(many.message, /50\+/);
+
+  // T20: fallback when re-query failed on full batch never claims all purged
+  const remErr = computePurgeBatchSummary(
+    { purged_count: 50, failed_count: 0, scanned_count: 50 },
+    { error: { message: 'network' } },
+    50,
+  );
+  assert.equal(remErr.hasMore, true);
+
+  // Complete batch with 0 remaining
+  const done = computePurgeBatchSummary(
+    { purged_count: 4, failed_count: 0, scanned_count: 4 },
+    { error: null, data: [] },
+    50,
+  );
+  assert.equal(done.hasMore, false);
+  assert.equal(done.remainingCount, 0);
+  assert.match(done.message, /4/);
+});

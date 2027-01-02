@@ -33,9 +33,25 @@ function planCoversStudent(plan, student, todayIso) {
   return Boolean(plan.student_id && String(plan.student_id) === String(student.id));
 }
 
-export function computeNoPlanCount(students = [], smartPlans = [], todayIso = '', programHalaqaIds = null) {
+export function areIdSetsEqual(a, b) {
+  if (a == null && b == null) return true;
+  if (!(a instanceof Set) || !(b instanceof Set)) return false;
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
+
+export function sortedIdSignature(ids) {
+  if (ids == null) return null;
+  const arr = ids instanceof Set ? [...ids] : (Array.isArray(ids) ? ids : []);
+  return arr.map((v) => String(v)).sort().join('|');
+}
+
+export function computeNoPlanCount(students = [], smartPlans = null, todayIso = '', programHalaqaIds = null) {
+  if (smartPlans === null || smartPlans === undefined) return null;
   const plans = Array.isArray(smartPlans) ? smartPlans : [];
-  if (!plans.length) return 0;
   const progIds = programHalaqaIds instanceof Set
     ? programHalaqaIds
     : new Set(Array.isArray(programHalaqaIds) ? programHalaqaIds : []);
@@ -48,14 +64,66 @@ export function computeNoPlanCount(students = [], smartPlans = [], todayIso = ''
   return count;
 }
 
+export function computeNoGuardianCount(students = [], linkedGuardianIds = null) {
+  if (linkedGuardianIds === null || linkedGuardianIds === undefined) return null;
+  const linked = linkedGuardianIds instanceof Set
+    ? new Set([...linkedGuardianIds].map((id) => String(id)))
+    : (Array.isArray(linkedGuardianIds) ? new Set(linkedGuardianIds.map((id) => String(id))) : null);
+  if (!linked) return null;
+  let count = 0;
+  for (const s of Array.isArray(students) ? students : []) {
+    if (!s || !s.id || (s.status || 'active') !== 'active') continue;
+    if (!linked.has(String(s.id))) count++;
+  }
+  return count;
+}
+
+export function computeRouteDoneCount(previews, error = null) {
+  if (error || !Array.isArray(previews)) return null;
+  let count = 0;
+  for (const item of previews) {
+    if (item && item.status === 'ROUTE_COMPLETE') count++;
+  }
+  return count;
+}
+
+export async function fetchAllStudentGuardianIds(dbClient, { pageSize = 1000, maxPages = 100 } = {}) {
+  if (!dbClient || typeof dbClient.from !== 'function') {
+    return { ok: false, error: new Error('Supabase client unavailable'), ids: null };
+  }
+  const size = Number.isFinite(pageSize) && pageSize > 0 ? Math.floor(pageSize) : 1000;
+  const linked = new Set();
+  let offset = 0;
+  for (let page = 0; page < maxPages; page++) {
+    const query = dbClient.from('student_guardians').select('student_id');
+    const ordered = typeof query.order === 'function' ? query.order('student_id', { ascending: true }) : query;
+    const res = await ordered.range(offset, offset + size - 1);
+    if (!res || res.error) {
+      return { ok: false, error: res?.error || new Error('student_guardians read failed'), ids: null };
+    }
+    const rows = Array.isArray(res.data) ? res.data : [];
+    for (const row of rows) {
+      if (row && row.student_id != null && String(row.student_id) !== '') {
+        linked.add(String(row.student_id));
+      }
+    }
+    if (rows.length < size) {
+      return { ok: true, error: null, ids: linked };
+    }
+    offset += size;
+  }
+  return { ok: false, error: new Error('student_guardians pagination limit reached'), ids: null };
+}
+
 const toNonNegInt = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
+const resolveNullableCount = (v) => (v === null || v === undefined ? null : toNonNegInt(v));
 
 export function computeOrgAttentionSummary({
   todayIso,
   students = [],
   smartPlans = [],
-  pendingApprovals = [],
-  pendingApprovalsCount = null,
+  pendingApprovals,
+  pendingApprovalsCount,
   noPlanCount = null,
   noGuardianCount = null,
   routeDoneCount = null,
@@ -87,20 +155,26 @@ export function computeOrgAttentionSummary({
     if (left != null && left >= 0 && left <= 7) plansEndingSoonCount++;
   }
 
-  const resolvedPending = pendingApprovalsCount != null
-    ? toNonNegInt(pendingApprovalsCount)
-    : (Array.isArray(pendingApprovals) ? pendingApprovals.length : 0);
-  const resolvedNoPlan = noPlanCount != null ? toNonNegInt(noPlanCount) : 0;
-  const resolvedNoGuardian = noGuardianCount != null ? toNonNegInt(noGuardianCount) : 0;
-  const resolvedRouteDone = routeDoneCount != null ? toNonNegInt(routeDoneCount) : 0;
+  const resolvedPending = pendingApprovalsCount !== undefined
+    ? resolveNullableCount(pendingApprovalsCount)
+    : (Array.isArray(pendingApprovals) ? pendingApprovals.length : null);
+  const resolvedNoPlan = resolveNullableCount(noPlanCount);
+  const resolvedNoGuardian = resolveNullableCount(noGuardianCount);
+  const resolvedRouteDone = resolveNullableCount(routeDoneCount);
+
+  const unavailableMetrics = [];
+  if (resolvedPending === null) unavailableMetrics.push('pendingApprovalsCount');
+  if (resolvedNoPlan === null) unavailableMetrics.push('noPlanCount');
+  if (resolvedNoGuardian === null) unavailableMetrics.push('noGuardianCount');
+  if (resolvedRouteDone === null) unavailableMetrics.push('routeDoneCount');
 
   const totalAttention = missingIdentityCount
     + plansEndingSoonCount
     + inactiveWithActivePlanCount
-    + resolvedPending
-    + resolvedNoPlan
-    + resolvedNoGuardian
-    + resolvedRouteDone;
+    + (resolvedPending ?? 0)
+    + (resolvedNoPlan ?? 0)
+    + (resolvedNoGuardian ?? 0)
+    + (resolvedRouteDone ?? 0);
 
   return {
     noPlanCount: resolvedNoPlan,
@@ -110,6 +184,8 @@ export function computeOrgAttentionSummary({
     plansEndingSoonCount,
     inactiveWithActivePlanCount,
     pendingApprovalsCount: resolvedPending,
+    unavailableMetrics,
+    hasUnavailableMetrics: unavailableMetrics.length > 0,
     totalAttention,
   };
 }

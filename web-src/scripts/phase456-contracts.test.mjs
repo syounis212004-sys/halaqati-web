@@ -3,11 +3,21 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_REPORT_SECTIONS,
+  DOCX_MIME,
+  MISSING_PREVIEW_ERROR_AR,
   normalizeReportTemplate,
   escapeCsvCell,
+  escapeXml,
   buildCsvWithBom,
   buildPrintPageCss,
   buildWordDocHtml,
+  hasValidReportSnapshot,
+  buildTextFallbackRows,
+  filterTableByTemplate,
+  filterRowsByTemplate,
+  buildExcelTemplateOptions,
+  buildDocxEntries,
+  buildDocxBlob,
 } from '../src/features/phase4/contracts.mjs';
 import {
   validatePaymentMethodInput,
@@ -17,6 +27,12 @@ import {
 } from '../src/features/phase5/contracts.mjs';
 import {
   computeOrgAttentionSummary,
+  computeNoPlanCount,
+  computeNoGuardianCount,
+  computeRouteDoneCount,
+  areIdSetsEqual,
+  sortedIdSignature,
+  fetchAllStudentGuardianIds,
   daysUntilIsoDate,
 } from '../src/features/phase6/contracts.mjs';
 import { isPositionalWordLabel, formatWordRefLabel } from '../src/features/phase3/contracts.mjs';
@@ -105,4 +121,248 @@ test('Phase 6 attention summary computes exact counts strictly from real state',
   assert.equal(summary.inactiveWithActivePlanCount, 1);
   assert.equal(summary.pendingApprovalsCount, 2);
   assert.equal(summary.totalAttention, 5);
+});
+
+test('T15: export snapshot validation blocks missing or empty previews with Arabic error', () => {
+  assert.equal(MISSING_PREVIEW_ERROR_AR, 'لا توجد معاينة جاهزة للتصدير — أنشئ التقرير أولاً');
+  assert.equal(hasValidReportSnapshot(null), false);
+  assert.equal(hasValidReportSnapshot(undefined), false);
+  assert.equal(hasValidReportSnapshot({}), false);
+  assert.equal(hasValidReportSnapshot({ headers: ['أ'], rows: [] }), false);
+  assert.equal(hasValidReportSnapshot({ text: '   ' }), false);
+  assert.equal(hasValidReportSnapshot({ headers: ['الطالب'], rows: [['أحمد']] }), true);
+  assert.equal(hasValidReportSnapshot({ tables: [{ headers: ['الاسم'], rows: [['سالم']] }] }), true);
+  assert.equal(hasValidReportSnapshot({ text: 'تقرير نصي مكتمل' }), true);
+});
+
+test('T16: text fallback and OOXML export preserve 500+ character reports without 200-char truncation', () => {
+  const longText = 'تقرير حلقة النور '.repeat(45).trim();
+  assert.ok(longText.length > 500);
+  const rows = buildTextFallbackRows(longText);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][1], longText);
+  assert.ok(rows[0][1].length > 500);
+
+  const entries = buildDocxEntries({ title: 'تقرير طويل', text: longText, template: { paper: 'A4' } });
+  assert.ok(entries['word/document.xml'].includes(longText));
+});
+
+test('T17 & R06: OOXML .docx entries, RTL Arabic, template filtering, XML/CSV escaping, and Excel opts', async () => {
+  const tpl = normalizeReportTemplate({
+    paper: 'A3',
+    orientation: 'landscape',
+    margins: 'wide',
+    showHeader: true,
+    showFooter: true,
+    showSignatures: true,
+    hiddenColumns: ['الجوال', 'ملاحظات سرية'],
+    sections: { attendance: false, notes: false },
+    header: 'مركز الفرقان <فرع 1> & شركاه',
+    footer: 'صدر آليًا "حلقاتي"',
+  });
+  assert.deepEqual(tpl.hiddenColumns, ['الجوال', 'ملاحظات سرية']);
+
+  // CSV formula injection & BOM
+  const csv = buildCsvWithBom(
+    ['الطالب', 'صيغة', 'موجب', 'سالب', 'علامة', 'جدولة', 'سطر'],
+    [['سالم', '=1+1', '+2', '-3', '@SUM(A1)', '\tcmd', '\rfoo']],
+  );
+  assert.ok(csv.startsWith('\uFEFF'));
+  for (const dangerous of ["'=1+1", "'+2", "'-3", "'@SUM(A1)", "'\tcmd", "'\rfoo"]) {
+    assert.ok(csv.includes(dangerous), `Expected CSV to neutralize ${JSON.stringify(dangerous)}`);
+  }
+
+  // XML escaping
+  assert.equal(escapeXml(`a & b < c > d "e" 'f'\u0000`), 'a &amp; b &lt; c &gt; d &quot;e&quot; &apos;f&apos;');
+
+  // Column hiding in tables & row objects
+  const filteredTable = filterTableByTemplate(
+    {
+      headers: ['الطالب', 'الجوال', 'الصفحات'],
+      rows: [['أحمد', '0599999999', '12']],
+    },
+    tpl,
+  );
+  assert.deepEqual(filteredTable.headers, ['الطالب', 'الصفحات']);
+  assert.deepEqual(filteredTable.rows, [['أحمد', '12']]);
+
+  const filteredObjs = filterRowsByTemplate(
+    [{ 'الطالب': 'أحمد', 'الجوال': '0599999999', 'الصفحات': 12 }],
+    tpl,
+  );
+  assert.deepEqual(filteredObjs, [{ 'الطالب': 'أحمد', 'الصفحات': 12 }]);
+
+  const excelOpts = buildExcelTemplateOptions(tpl, { title: 'تقرير الشهر', selectedTables: ['students'] });
+  assert.deepEqual(excelOpts.hiddenColumns, ['الجوال', 'ملاحظات سرية']);
+  assert.deepEqual(excelOpts.selectedTables, ['students']);
+  assert.equal(excelOpts.showSignatures, true);
+  assert.equal(excelOpts.title, 'تقرير الشهر');
+
+  // OOXML entries
+  const entries = buildDocxEntries({
+    title: 'تقرير <الطلاب> & الحلقات',
+    sections: [
+      {
+        key: 'students',
+        title: 'جدول الطلاب',
+        table: {
+          headers: ['الطالب', 'الجوال', 'الصفحات'],
+          rows: [['أحمد & علي', '0599999999', '12']],
+        },
+      },
+      {
+        key: 'attendance',
+        title: 'قسم الحضور المخفي',
+        table: { headers: ['الطالب', 'حاضر'], rows: [['أحمد', '5']] },
+      },
+    ],
+    template: tpl,
+    createdAt: '2027-01-02T00:00:00.000Z',
+  });
+
+  const requiredParts = [
+    '[Content_Types].xml',
+    '_rels/.rels',
+    'word/document.xml',
+    'word/styles.xml',
+    'word/_rels/document.xml.rels',
+    'docProps/core.xml',
+  ];
+  for (const part of requiredParts) {
+    assert.ok(typeof entries[part] === 'string' && entries[part].startsWith('<?xml'), `Missing XML part ${part}`);
+  }
+
+  const docXml = entries['word/document.xml'];
+  const stylesXml = entries['word/styles.xml'];
+  assert.ok(docXml.includes('<w:bidi/>'));
+  assert.ok(docXml.includes('<w:jc w:val="right"/>'));
+  assert.ok(docXml.includes('Cairo'));
+  assert.ok(stylesXml.includes('Cairo'));
+  assert.ok(docXml.includes('w:w="23811" w:h="16838" w:orient="landscape"')); // A3 landscape in twips
+  assert.ok(docXml.includes('w:top="1020"')); // wide margin (18mm)
+  assert.ok(docXml.includes('تقرير &lt;الطلاب&gt; &amp; الحلقات'));
+  assert.ok(docXml.includes('أحمد &amp; علي'));
+  assert.ok(docXml.includes('اعتماد المحفّظ')); // signatures
+  assert.ok(docXml.includes('مركز الفرقان &lt;فرع 1&gt; &amp; شركاه')); // header
+  assert.ok(docXml.includes('صدر آليًا &quot;حلقاتي&quot;')); // footer
+  assert.equal(docXml.includes('0599999999'), false); // hidden column excluded
+  assert.equal(docXml.includes('الجوال'), false); // hidden header excluded
+  assert.equal(docXml.includes('قسم الحضور المخفي'), false); // hidden section excluded
+
+  // Missing JSZip throws explicit error rather than emitting HTML .doc
+  await assert.rejects(() => buildDocxBlob({ title: 'اختبار', text: 'نص' }, null), /JSZip/);
+
+  // Real ZIP signature test using a minimal JSZip double verifying exact MIME & entries
+  const captured = new Map();
+  class FakeJSZip {
+    file(name, data) { captured.set(name, data); return this; }
+    async generateAsync(opts) {
+      assert.equal(opts.type, 'blob');
+      assert.equal(opts.mimeType, DOCX_MIME);
+      return { size: captured.size, type: opts.mimeType, entries: [...captured.keys()] };
+    }
+  }
+  const fakeBlob = await buildDocxBlob({ title: 'اختبار', text: 'بيان' }, FakeJSZip);
+  assert.equal(fakeBlob.type, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.deepEqual(fakeBlob.entries.sort(), requiredParts.sort());
+});
+
+test('T09: empty student_guardians returns N unlinked students; failed read returns null', async () => {
+  const students = [
+    { id: 's1', status: 'active' },
+    { id: 's2', status: 'active' },
+    { id: 's3', status: 'suspended' },
+  ];
+  assert.equal(computeNoGuardianCount(students, new Set()), 2);
+  assert.equal(computeNoGuardianCount(students, new Set(['s1'])), 1);
+  assert.equal(computeNoGuardianCount(students, null), null);
+  assert.equal(computeNoGuardianCount(students, undefined), null);
+
+  // Pagination past 1000 rows (F16)
+  const calls = [];
+  const rowsAll = Array.from({ length: 2305 }, (_, i) => ({ student_id: `st-${i}` }));
+  const mockDbOk = {
+    from(table) {
+      assert.equal(table, 'student_guardians');
+      return {
+        select(cols) {
+          assert.equal(cols, 'student_id');
+          return {
+            order() { return this; },
+            async range(from, to) {
+              calls.push([from, to]);
+              return { data: rowsAll.slice(from, to + 1), error: null };
+            },
+          };
+        },
+      };
+    },
+  };
+  const okRes = await fetchAllStudentGuardianIds(mockDbOk);
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.ids.size, 2305);
+  assert.deepEqual(calls, [[0, 999], [1000, 1999], [2000, 2999]]);
+
+  // Failed page returns ok:false, ids:null (never partial/0)
+  const mockDbErr = {
+    from() {
+      return {
+        select() {
+          return {
+            order() { return this; },
+            async range(from) {
+              if (from >= 1000) return { data: null, error: { message: 'boom' } };
+              return { data: rowsAll.slice(0, 1000), error: null };
+            },
+          };
+        },
+      };
+    },
+  };
+  const errRes = await fetchAllStudentGuardianIds(mockDbErr);
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.ids, null);
+});
+
+test('R11: membership equality detects ID swap with identical Set.size and preserves null vs 0', () => {
+  assert.equal(areIdSetsEqual(new Set(['a', 'b']), new Set(['a', 'c'])), false);
+  assert.equal(areIdSetsEqual(new Set(['a', 'b']), new Set(['b', 'a'])), true);
+  assert.equal(areIdSetsEqual(null, new Set()), false);
+  assert.equal(areIdSetsEqual(null, null), true);
+  assert.notEqual(sortedIdSignature(new Set(['a', 'b'])), sortedIdSignature(new Set(['a', 'c'])));
+  assert.equal(sortedIdSignature(new Set(['b', 'a'])), sortedIdSignature(new Set(['a', 'b'])));
+
+  const summary = computeOrgAttentionSummary({
+    todayIso: '2027-01-02',
+    students: [{ id: 's1', status: 'active', national_id: '1', date_of_birth: '2012-01-01', guardian_phone: '059', category_id: 'c1' }],
+    smartPlans: [],
+    pendingApprovalsCount: null,
+    noPlanCount: 0,
+    noGuardianCount: null,
+    routeDoneCount: null,
+  });
+  assert.equal(summary.noPlanCount, 0);
+  assert.equal(summary.pendingApprovalsCount, null);
+  assert.equal(summary.noGuardianCount, null);
+  assert.equal(summary.routeDoneCount, null);
+  assert.equal(summary.hasUnavailableMetrics, true);
+  assert.deepEqual(summary.unavailableMetrics.sort(), ['noGuardianCount', 'pendingApprovalsCount', 'routeDoneCount']);
+  assert.equal(summary.totalAttention, 0);
+  assert.equal(computeNoPlanCount([{ id: 's1', status: 'active' }], null, '2027-01-02'), null);
+  assert.equal(computeNoPlanCount([{ id: 's1', status: 'active' }], [], '2027-01-02'), 1);
+});
+
+test('T21: routeDoneCount returns null on error/missing and never hardcodes 0', () => {
+  assert.equal(computeRouteDoneCount(null), null);
+  assert.equal(computeRouteDoneCount(undefined), null);
+  assert.equal(computeRouteDoneCount([], new Error('network')), null);
+  assert.equal(computeRouteDoneCount([]), 0);
+  assert.equal(
+    computeRouteDoneCount([
+      { status: 'ROUTE_COMPLETE', studentName: 'سالم' },
+      { status: 'STALE_END', studentName: 'خالد' },
+      { status: 'ROUTE_COMPLETE', studentName: 'عمر' },
+    ]),
+    2,
+  );
 });

@@ -242,8 +242,43 @@ function dashboard(){
     if(s.track!=='all'||s.perf!=='all')h1+=`<div class="np-active">${s.track!=='all'?`<button type="button" class="np-assist" onclick="NP.setTrack('all',1)">${s.track==='general_hifz'?'الحفظ العام':'التثبيت'} ×</button>`:''}${s.perf!=='all'?`<button type="button" class="np-assist" onclick="NP.perf('all')">${h(s.perf)} ×</button>`:''}<button type="button" class="np-assist" onclick="NP.clearFilters()">مسح الفلاتر</button></div>`;
     h1+=`<div class="np-health">${healthChip('blue',counts.blue||0,'متقدم')}${healthChip('green',counts.green||0,'على المسار')}${healthChip('yellow',counts.yellow||0,'يحتاج انتباه')}${healthChip('red',counts.red||0,'يحتاج متابعة')}<span class="np-grow"></span>${NX.iconBtn('Tune',{title:'إدارة الخطط',cls:'nx-tile np-tune',onclick:'NP.actions()'})}</div>`;
     h1+=`<div class="np-summary">${NX.metrics([NX.metric('المسارات الفعالة',rows.length,{icon:'TrackChanges'}),NX.metric('متوسط الإنجاز',plain(avg)+'%',{icon:'TrendingUp'}),NX.metric('بحاجة متابعة',behind,{icon:'WarningAmber'}),NX.metric('طلاب بلا خطة',noPlan.length,{icon:'PersonSearch'})],4)}</div>`;
-    const ev=[];
-    if(ev.length)h1+=`<div class="np-gap np-stack">${ev.map(e=>{const pl=(state.smartPlans||[]).find(x=>x.id===e.plan_id),st=state.students.find(x=>x.id===e.student_id),pay=e.payload||{};return NX.notice(`تم تمديد «${h(pl?.title||'الخطة')}» للطالب ${h(st?.full_name||'—')} من ${h(pay.old_end_date||'—')} إلى ${h(pay.new_end_date||'—')} لأن العجز تجاوز سقف التعويض الآمن.`,'info')}).join('')}</div>`;
+    const rollBanner=(()=>{
+      try{
+        const t=today(),curM=t.slice(0,7),nowMs=Date.parse(t+'T00:00:00Z');
+        const hid=state.smartPlanHalaqa==='all'?null:state.smartPlanHalaqa;
+        const stMap=new Map(activeStudents().map(st=>[String(st.id),st]));
+        let prevMonth=0,overdue=0,endingSoon=0;const hit=new Set();
+        for(const p of state.smartPlans||[]){
+          if(!p||p.status!=='active'||p.plan_type!=='hifz')continue;
+          const st=p.student_id?stMap.get(String(p.student_id)):null;
+          if(p.student_id&&!st)continue;
+          if(st&&st.track_code==='tathbit')continue;
+          const phid=st?.halaqa_id||p.halaqa_id;
+          if(isProgHalaqa(phid))continue;
+          if(hid&&phid!==hid)continue;
+          const sd=String(p.start_date||'').slice(0,10),ed=String(p.end_date||'').slice(0,10);
+          if(!sd&&!ed)continue;
+          const isPast=!!ed&&ed<t;
+          const isPrev=(!!sd&&sd.slice(0,7)<curM)||(!!ed&&ed.slice(0,7)<curM);
+          const diffDays=ed?Math.round((Date.parse(ed+'T00:00:00Z')-nowMs)/864e5):null;
+          const isSoon=!isPast&&diffDays!==null&&diffDays>=0&&diffDays<=3;
+          if(!isPast&&!isPrev&&!isSoon)continue;
+          const k=String(p.id||p.student_id);if(hit.has(k))continue;hit.add(k);
+          if(isPrev)prevMonth++;
+          if(isPast)overdue++;
+          else if(isSoon)endingSoon++;
+        }
+        if(!hit.size)return '';
+        const parts=[];
+        if(prevMonth)parts.push(`${prevMonth} من شهر سابق`);
+        if(overdue)parts.push(`${overdue} متجاوزة لتاريخ الانتهاء`);
+        if(endingSoon)parts.push(`${endingSoon} تنتهي خلال 3 أيام أو أقل`);
+        const summary=`يوجد ${hit.size} خطة حفظ فعّالة تحتاج ترحيلاً شهرياً (${parts.join(' · ')}).`;
+        const actions=`<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">${NX.btn('ترحيل الشهر الآن',{kind:'filled',small:true,icon:'Autorenew',onclick:'NP.roll()'})}${NX.btn('ترحيل وضبط النطاق تلقائياً',{kind:'tonal',small:true,icon:'Tune',onclick:'NP.rollAndRebase()'})}</div>`;
+        return `<div class="np-gap" role="region" aria-label="تنبيه الترحيل الشهري">${NX.notice(`<div><b>تنبيه الترحيل الشهري</b><p style="margin:4px 0 0">${h(summary)}</p>${actions}</div>`,overdue||prevMonth?'warning':'info')}</div>`;
+      }catch(_e){return ''}
+    })();
+    if(rollBanner)h1+=rollBanner;
   }
   let list;
   if(state.smartPlansAvailable==null&&!rows.length&&!(state.smartPlans||[]).length)list=NX.skeleton(3);
@@ -354,13 +389,23 @@ NP.phaseChooser=()=>{
 };
 NP.bulk=()=>{if(typeof rc27BulkCycle==='function')rc27BulkCycle();else toast('الإدارة الجماعية غير متاحة')};
 NP.rebase=()=>{if(typeof rc27RebaseOpen==='function')rc27RebaseOpen();else toast('ضبط النطاق غير متاح')};
-NP.roll=()=>{
+NP.roll=opts=>{
   const rows=rowsFor(activeStudents().filter(st=>state.smartPlanHalaqa==='all'||st.halaqa_id===state.smartPlanHalaqa)),seen=new Set(),prev=[];
   for(const r of rows){if(r.student.track_code==='tathbit'||seen.has(r.student.id))continue;seen.add(r.student.id);prev.push(r)}
   const total=new Set(rows.map(r=>r.student.id)).size,pv=prev.slice(0,8);
-  NX.dialog('npRoll','بدء دورة شهر جديدة',`<p class="np-p">سيغلق النظام الشهر السابق ويحفظه في أرشيف كل طالب، ثم ينشئ أو يصلح خطة الشهر الحالي لكل طالب بشكل فردي.</p>${NX.notice('الحفظ: 1–22 · هدف كل طالب = هدفه الشخصي السابق. السرد: 23–نهاية الشهر · 25 صفحة للجميع.','info')}${pv.length?`<b class="np-lbl">معاينة الأهداف</b><div class="np-prevlist">${pv.map(r=>`<div><span>${h(r.student.full_name)}</span><b>حفظ ${plain(r.plan.target_pages)} ص · سرد 25 ص</b></div>`).join('')}${total>pv.length?'<small>… وباقي الطلاب حسب أهدافهم الشخصية</small>':''}</div>`:''}<p class="np-small">بعد التنفيذ سيتم فحص كل طالب؛ لن تعتبر العملية ناجحة لمجرد وجود خطة، بل يجب وجود مرحلتي الحفظ والسرد بالتواريخ الصحيحة. طلاب التثبيت يبقون على محرك التثبيت الشهري المستقل.</p>`,{cls:'np-wide',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('npRoll')"})}${NX.btn('تأكيد وإنشاء الشهر',{kind:'filled',onclick:"NX.closeDialog('npRoll');NP.rollGo()"})}`});
+  const autoChecked=!(opts&&opts.autoRebaseAfterRoll===false);
+  NX.dialog('npRoll','بدء دورة شهر جديدة',`<p class="np-p">سيغلق النظام الشهر السابق ويحفظه في أرشيف كل طالب، ثم ينشئ أو يصلح خطة الشهر الحالي لكل طالب بشكل فردي.</p>${NX.notice('الحفظ: 1–22 · هدف كل طالب = هدفه الشخصي السابق. السرد: 23–نهاية الشهر · 25 صفحة للجميع.','info')}${pv.length?`<b class="np-lbl">معاينة الأهداف</b><div class="np-prevlist">${pv.map(r=>`<div><span>${h(r.student.full_name)}</span><b>حفظ ${plain(r.plan.target_pages)} ص · سرد 25 ص</b></div>`).join('')}${total>pv.length?'<small>… وباقي الطلاب حسب أهدافهم الشخصية</small>':''}</div>`:''}<label class="nx-card" for="npRollAutoRebase" style="display:flex;align-items:flex-start;gap:10px;padding:12px;margin-top:10px;cursor:pointer"><input type="checkbox" id="npRollAutoRebase" class="nph-check" ${autoChecked?'checked':''}><span style="display:grid;gap:2px"><b>تحديث نطاق الانطلاق تلقائياً من آخر حفظ بعد الترحيل</b><small class="nx-muted">بعد إكمال الترحيل ستُفتح معاينة إعادة الضبط لتراجع النطاقات الجديدة قبل التطبيق.</small></span></label><p class="np-small">بعد التنفيذ سيتم فحص كل طالب؛ لن تعتبر العملية ناجحة لمجرد وجود خطة، بل يجب وجود مرحلتي الحفظ والسرد بالتواريخ الصحيحة. طلاب التثبيت يبقون على محرك التثبيت الشهري المستقل.</p>`,{cls:'np-wide',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('npRoll')"})}${NX.btn('تأكيد وإنشاء الشهر',{kind:'filled',onclick:"const auto=!!document.getElementById('npRollAutoRebase')?.checked;NX.closeDialog('npRoll');NP.rollGo(auto,true)"})}`});
 };
-NP.rollGo=()=>{if(typeof rc27StartMonth==='function')withConfirm(()=>rc27StartMonth());else toast('بدء الشهر غير متاح')};
+NP.rollGo=(autoRebase,skipConfirm)=>{
+  if(typeof rc27StartMonth!=='function')return toast('بدء الشهر غير متاح');
+  const cb=el('npRollAutoRebase');
+  const flag=typeof autoRebase==='boolean'?autoRebase:!!cb?.checked;
+  try{rc27StartMonth({autoRebaseAfterRoll:flag,skipConfirm:!!skipConfirm})}catch(e){toast(e?.message||'تعذر بدء دورة الشهر')}
+};
+NP.rollAndRebase=()=>{
+  if(typeof rc27StartMonth!=='function')return toast('بدء الشهر غير متاح');
+  try{rc27StartMonth({autoRebaseAfterRoll:true})}catch(e){toast(e?.message||'تعذر بدء دورة الشهر')}
+};
 NP.recite=async(btn,sid,pid,kind)=>{
   const st=state.students.find(x=>String(x.id)===String(sid));if(!st)return;
   const label=btn?.querySelector('span');const old=label?.textContent;if(btn){btn.disabled=true;if(label)label.textContent='جاري التجهيز…'}

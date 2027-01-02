@@ -7,9 +7,89 @@
 
   const isoDaysAgo=(n)=>{let d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-Number(n||0));return d.toISOString().slice(0,10)};
   const currentMonthBounds=()=>({from:monthStart(),to:monthEnd(today().slice(0,7))});
+  const escG=v=>typeof esc==='function'?esc(v):String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+  function createRaceGuard(){
+    let seq=0;
+    return {
+      get current(){return seq},
+      next(){const token=++seq;return ()=>token===seq},
+      reset(){seq++}
+    };
+  }
+  function monthBounds(ym){
+    const raw=String(ym||'').trim();
+    const m=/^(\d{4})-(\d{2})$/.exec(raw);
+    const now=new Date();
+    const y=m?Number(m[1]):now.getFullYear();
+    const mo=m?Math.min(12,Math.max(1,Number(m[2]))):(now.getMonth()+1);
+    const last=new Date(Date.UTC(y,mo,0)).getUTCDate();
+    const pad=n=>String(n).padStart(2,'0');
+    const month=`${y}-${pad(mo)}`;
+    return {month,from:`${month}-01`,to:`${month}-${pad(last)}`};
+  }
+  function shiftMonth(ym,delta){
+    const b=monthBounds(ym);
+    const [y,mo]=b.month.split('-').map(Number);
+    const d=new Date(Date.UTC(y,mo-1+Number(delta||0),1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`;
+  }
+  function isMissingRpcError(err){
+    if(!err)return false;
+    const code=String(err.code||'').trim();
+    const msg=String(err.message||err||'').trim();
+    return code==='PGRST202'||code==='42883'||/Could not find the function|does not exist|PGRST202|42883/i.test(msg);
+  }
+  async function loadGuardianActivityOverview(studentId,halaqaId,todayDate,client){
+    const api=client||(typeof db!=='undefined'?db:null);
+    if(!api||!studentId||!halaqaId)return {data:null,version:null,error:new Error('بيانات الطالب أو الحلقة غير مكتملة')};
+    const pToday=todayDate||(typeof today==='function'?today():new Date().toISOString().slice(0,10));
+    const args={p_student_id:studentId,p_halaqa_id:halaqaId,p_today:pToday};
+    try{
+      const r13=await api.rpc('rc_guardian_activity_overview_v13',args);
+      if(!r13.error)return {data:r13.data||null,version:'v13',error:null};
+      if(!isMissingRpcError(r13.error))return {data:null,version:'v13',error:r13.error};
+    }catch(e){
+      if(!isMissingRpcError(e))return {data:null,version:'v13',error:e};
+    }
+    try{
+      const r12=await api.rpc('rc_guardian_activity_overview_v12',args);
+      if(r12.error)return {data:null,version:'v12',error:r12.error};
+      return {data:r12.data||null,version:'v12',error:null};
+    }catch(e){
+      return {data:null,version:'v12',error:e};
+    }
+  }
+  function renderTilawahSummaryHtml(items){
+    const list=Array.isArray(items)?items.filter(x=>x&&typeof x==='object'):[];
+    if(!list.length)return '';
+    return list.map(x=>{
+      const q=x.quality!=null&&Number.isFinite(Number(x.quality))?`${Math.round(Number(x.quality)*10)/10}%`:'—';
+      const mj=Number.isFinite(Number(x.major))?Number(x.major):0;
+      const mn=x.minor!=null&&Number.isFinite(Number(x.minor))?Number(x.minor):null;
+      const ward=x.ward_reviewed===true?'مراجعة الورد: نعم':x.ward_reviewed===false?'مراجعة الورد: لا':'';
+      const hwBadge=x.homework_done===true
+        ?'<span class="badge good" data-hw="true">الواجب النظري: أُنجز</span>'
+        :x.homework_done===false
+          ?'<span class="badge warn" data-hw="false">الواجب النظري: لم يُنجز</span>'
+          :'';
+      const parts=[`نتيجة ${q}`,`لحن جلي ${mj}`];
+      if(mn!=null)parts.push(`لحن خفي ${mn}`);
+      if(ward)parts.push(ward);
+      return `<div class="rc27-prog-row"><div><b>${escG(String(x.date||'').slice(0,10))}</b> ${hwBadge}</div><div class="muted">${escG(parts.join(' · '))}</div></div>`;
+    }).join('');
+  }
+  window.halaqatiCreateRaceGuard=createRaceGuard;
+  window.halaqatiMonthBounds=monthBounds;
+  window.halaqatiShiftMonth=shiftMonth;
+  window.halaqatiLoadGuardianActivityOverview=loadGuardianActivityOverview;
+  window.halaqatiRenderTilawahSummary=renderTilawahSummaryHtml;
+
+  const dashGuard=createRaceGuard();
   window.loadGuardianDashboardData=async function({silent=true}={}){
     if(state.profile?.role!=='guardian'||!state.networkVerified||!navigator.onLine)return state.guardianDashboards;
+    const owner=state.user?.id||'';
+    const isLatest=dashGuard.next();
     const children=typeof activeStudents==='function'?activeStudents():[];
     const mb=currentMonthBounds(),trendFrom=isoDaysAgo(29),next={...state.guardianDashboards};
     await Promise.all(children.map(async st=>{
@@ -25,6 +105,7 @@
         if(!silent&&typeof toast==='function')toast('تعذر تحديث ملخص ولي الأمر: '+(e?.message||e));
       }
     }));
+    if(!isLatest()||owner!==(state.user?.id||''))return state.guardianDashboards;
     state.guardianDashboards=next;try{cacheSnapshot()}catch(_e){};return next
   };
 
@@ -65,7 +146,7 @@
 
   window.guardianHomePage=function(){
     if(!state.students.length)return `${offlineNotice()}<div class="guardian-hero-lite"><h2>متابعة أبنائي</h2><p>لم يُربط أي طالب بهذا الحساب بعد.</p></div>`;
-    let cards=activeStudents().map(st=>{let m=state.monthly.find(x=>x.student_id===st.id)||{},d=state.dailySummary.find(x=>x.student_id===st.id),gd=gDash(st),att=gd.month?.attendance||{},info=planInfo(st),p=info?.progress,safe=latestTrendSafety(st),planProgressText=p?`${fmt(p.completed)} / ${fmt(p.plan.target_pages)} ص`:'—';return `<section class="guardian-child-v242 card"><div class="guardian-child-head">${avatarHtml(st)}<div class="grow"><h2>${esc(st.full_name)}</h2><div class="muted">${esc(studentTrackAr[st.track_code]||'بدون مسار')} · ${esc(categoryName(st))}</div></div><button class="mini" onclick="studentProfile('${st.id}')">ملف ابني</button></div><div class="guardian-kpi-grid"><div><span>حفظ الشهر</span><b>${fmt(m.hifz_pages||0)} ص</b></div><div><span>الحضور</span><b>${Number(att.present??m.present_days??0)}</b></div><div><span>ترتيب الفئة</span><b>${rankText(st,'category')}</b></div><div><span>ترتيب الحلقة</span><b>${rankText(st,'halaqa')}</b></div><div><span>جودة آخر تسميع</span><b>${safe==null?'—':fmt(safe)+'%'}</b></div><div><span>إنجاز الخطة</span><b>${planProgressText}</b></div></div><div class="guardian-smart-summary"><span class="guardian-summary-icon">✦</span><div><b>ملخص المتابعة</b><p>${esc(guardianSummary(st,m,info))}</p></div></div>${guardianMiniChart(st)}${typeof smartPlanGuardianCompactPanel==='function'?smartPlanGuardianCompactPanel(st,today()):''}${d?`<div class="guardian-today-strip"><b>اليوم</b><span>${attAr[d.attendance_status]||'لم يسجل'} · حفظ ${fmt(d.hifz_pages)} ص${d.behavior?` · ${behAr[d.behavior]||d.behavior}`:''}</span></div>`:''}</section>`}).join('');
+    let cards=activeStudents().map(st=>{let m=state.monthly.find(x=>x.student_id===st.id)||{},d=state.dailySummary.find(x=>x.student_id===st.id),gd=gDash(st),att=gd.month?.attendance||{},info=planInfo(st),p=info?.progress,safe=latestTrendSafety(st),planProgressText=p?`${fmt(p.completed)} / ${fmt(p.plan.target_pages)} ص`:'—',photoBtn=`<label class="mini" style="cursor:pointer">تحديث الصورة<input type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="window.HalaqatiP1UI?.pickPhoto('${esc(st.id)}',this)"></label>`;return `<section class="guardian-child-v242 card"><div class="guardian-child-head">${avatarHtml(st)}<div class="grow"><h2>${esc(st.full_name)}</h2><div class="muted">${esc(studentTrackAr[st.track_code]||'بدون مسار')} · ${esc(categoryName(st))}</div></div><div style="display:flex;gap:6px;flex-wrap:wrap">${photoBtn}<button class="mini" onclick="studentProfile('${st.id}')">ملف ابني</button></div></div><div class="guardian-kpi-grid"><div><span>حفظ الشهر</span><b>${fmt(m.hifz_pages||0)} ص</b></div><div><span>الحضور</span><b>${Number(att.present??m.present_days??0)}</b></div><div><span>ترتيب الفئة</span><b>${rankText(st,'category')}</b></div><div><span>ترتيب الحلقة</span><b>${rankText(st,'halaqa')}</b></div><div><span>جودة آخر تسميع</span><b>${safe==null?'—':fmt(safe)+'%'}</b></div><div><span>إنجاز الخطة</span><b>${planProgressText}</b></div></div><div class="guardian-smart-summary"><span class="guardian-summary-icon">✦</span><div><b>ملخص المتابعة</b><p>${esc(guardianSummary(st,m,info))}</p></div></div>${guardianMiniChart(st)}${typeof smartPlanGuardianCompactPanel==='function'?smartPlanGuardianCompactPanel(st,today()):''}${d?`<div class="guardian-today-strip"><b>اليوم</b><span>${attAr[d.attendance_status]||'لم يسجل'} · حفظ ${fmt(d.hifz_pages)} ص${d.behavior?` · ${behAr[d.behavior]||d.behavior}`:''}</span></div>`:''}</section>`}).join('');
     return `${offlineNotice()}<div class="guardian-hero-lite"><div><small>لوحة ولي الأمر</small><h2>متابعة أبنائي</h2></div><span class="badge good">بيانات مختصرة وواضحة</span></div>${cards}<div class="guardian-shortcuts"><button onclick="go('reports')">▤ <span>التقارير</span></button><button onclick="go('competition')">⌁ <span>الإحصائيات</span></button><button onclick="go('ranking')">♜ <span>الترتيب</span></button></div>${typeof guardianNotificationStrip==='function'?guardianNotificationStrip():''}`
   };
 

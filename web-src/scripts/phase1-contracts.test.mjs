@@ -6,9 +6,14 @@ import {
   normalizeNationalId,
   validateInstantLinkInput,
   normalizeTeacherGradingRules,
+  normalizeGradingRules,
   teacherGradingRulesFromJson,
   teacherGradingRulesToJson,
   computeRecitationSafetyWithRules,
+  buildGradingRulesSnapshot,
+  resolveEffectiveGradingRules,
+  normalizeStudentOverview,
+  normalizeStudentRank,
   isStudentSelfRole,
   allowsOperationalProfile,
   studentNavItems,
@@ -117,8 +122,10 @@ test('computeRecitationSafetyWithRules computes safety and Arabic grade label', 
   assert.equal(fail.passed, false);
 
   const empty = computeRecitationSafetyWithRules({ pages: 0, mistakes: 0, prompts: 0 });
-  assert.equal(empty.safety, 100);
-  assert.equal(empty.passed, true);
+  assert.equal(empty.safety, 0);
+  assert.equal(empty.evaluation, 'not_rated');
+  assert.equal(empty.grade, 'غير مقيّم');
+  assert.equal(empty.passed, false);
 });
 
 test('normalizeTeacherGradingRules is immutable and does not mutate input', () => {
@@ -210,4 +217,240 @@ test('friendlyPhase1RpcError maps database codes to clear Arabic messages', () =
   assert.match(friendlyPhase1RpcError({ code: 'PGRST202', message: 'Could not find the function' }), /ترحيل/);
   assert.match(friendlyPhase1RpcError({ code: '42501', message: 'denied' }), /صلاحية/);
   assert.match(friendlyPhase1RpcError({ message: 'direct custom error' }), /direct custom error/);
+});
+
+test('T01: normalizeStudentOverview and normalizeStudentRank parse nested live Supabase payloads', () => {
+  const raw = {
+    student: {
+      id: 'st-1',
+      full_name: 'أحمد محمد',
+      track: 'tathbit',
+      category_name: 'الأشبال',
+      halaqa_name: 'حلقة النور',
+      halaqa_id: 'h-1',
+      halaqa_type: 'memorization',
+    },
+    today: {
+      session_exists: true,
+      session_started: true,
+      attendance: 'present',
+      recited: true,
+      pages: 2,
+      ranges: [{ activity: 'tathbit', start_surah: 2, start_ayah: 1, end_surah: 2, end_ayah: 15, pages: 2 }],
+    },
+    month: {
+      hifz: 12,
+      review: 6,
+      sard: 4,
+      tathbit: 10,
+      points: 25,
+      quality: 94.5,
+      mistakes: 1,
+      present: 7,
+      absent: 1,
+      excused: 0,
+      late: 2,
+      sessions: 8,
+    },
+    plan: {
+      id: 'pl-1',
+      type: 'tathbit',
+      title: 'خطة يناير',
+      start_date: '2027-01-01',
+      end_date: '2027-01-31',
+      target_pages: 20,
+      done_pages: 10,
+      sard_target_pages: 5,
+      activities: [{ key: 'tathbit', label: 'التثبيت', target_pages: 20, done_pages: 10 }],
+    },
+    latest: [{ date: '2027-01-02', activity: 'tathbit', pages: 2, evaluation: 'excellent', mistakes: 0, prompts: 0, quality: 100 }],
+    updated_at: '2027-01-02T10:00:00Z',
+  };
+  const ov = normalizeStudentOverview(raw);
+  assert.equal(ov.student.id, 'st-1');
+  assert.equal(ov.student.full_name, 'أحمد محمد');
+  assert.equal(ov.student.track, 'tathbit');
+  assert.equal(ov.month.hifz, 12);
+  assert.equal(ov.month.review, 6);
+  assert.equal(ov.month.sard, 4);
+  assert.equal(ov.month.tathbit, 10);
+  assert.equal(ov.month.present, 7);
+  assert.equal(ov.month.absent, 1);
+  assert.equal(ov.month.excused, 0);
+  assert.equal(ov.month.late, 2);
+  assert.equal(ov.month.sessions, 8);
+  assert.equal(ov.hifzPages, 12);
+  assert.equal(ov.tathbitPages, 10);
+  assert.equal(ov.presentDays, 7);
+  assert.equal(ov.plan.target_pages, 20);
+  assert.equal(ov.latest.length, 1);
+
+  const board = [
+    { rank_no: 1, total_students: 20, student_id: 'st-9', points: 40, pages: 20, is_my_child: false },
+    { rank_no: 3, total_students: 20, student_id: 'st-1', points: 25, pages: 12, is_my_child: true, avg_pages: 1.5 },
+  ];
+  const rk = normalizeStudentRank(board, 'st-1');
+  assert.equal(rk.rank_no, 3);
+  assert.equal(rk.rank, 3);
+  assert.equal(rk.total_students, 20);
+  assert.equal(rk.totalStudents, 20);
+  assert.equal(rk.points, 25);
+});
+
+test('T02: normalizeStudentOverview distinguishes unavailable null from confirmed zero', () => {
+  assert.equal(normalizeStudentOverview(null), null);
+  assert.equal(normalizeStudentOverview(undefined), null);
+  assert.equal(normalizeStudentOverview('bad'), null);
+
+  const partial = normalizeStudentOverview({
+    student: { id: 'st-2', full_name: 'سالم' },
+    month: { hifz: 0, present: 0 },
+  });
+  assert.equal(partial.month.hifz, 0);
+  assert.equal(partial.month.present, 0);
+  assert.equal(partial.month.review, null);
+  assert.equal(partial.month.tathbit, null);
+  assert.equal(partial.month.absent, null);
+  assert.equal(partial.month.points, null);
+
+  const emptyRank = normalizeStudentRank([], 'st-2');
+  assert.equal(emptyRank.rank_no, null);
+  assert.equal(emptyRank.total_students, null);
+  assert.equal(emptyRank.points, null);
+});
+
+test('R08: nested overview and rank fields take precedence over flat fallbacks', () => {
+  const both = normalizeStudentOverview({
+    hifz_pages: 99,
+    present_days: 99,
+    full_name: 'اسم قديم',
+    student: { full_name: 'اسم حديث', track: 'general_hifz' },
+    month: { hifz: 12, present: 7 },
+  });
+  assert.equal(both.fullName, 'اسم حديث');
+  assert.equal(both.month.hifz, 12);
+  assert.equal(both.month.present, 7);
+
+  const flatOnly = normalizeStudentOverview({
+    student_id: 'st-flat',
+    full_name: 'طالب قديم',
+    track_code: 'general_hifz',
+    hifz_pages: 5,
+    month_review_pages: 3,
+    present_days: 4,
+    absent_days: 1,
+  });
+  assert.equal(flatOnly.studentId, 'st-flat');
+  assert.equal(flatOnly.month.hifz, 5);
+  assert.equal(flatOnly.month.review, 3);
+  assert.equal(flatOnly.month.present, 4);
+  assert.equal(flatOnly.month.absent, 1);
+
+  const rankBoth = normalizeStudentRank([{ student_id: 'st-1', rank_no: 2, rank: 9, total_students: 15 }], 'st-1');
+  assert.equal(rankBoth.rank_no, 2);
+  assert.equal(rankBoth.total_students, 15);
+
+  const rankFlat = normalizeStudentRank([{ student_id: 'st-1', rank: 4 }], 'st-1');
+  assert.equal(rankFlat.rank_no, 4);
+  assert.equal(rankFlat.total_students, 1);
+});
+
+test('R01: computeRecitationSafetyWithRules returns not_rated and 0 when pages <= 0', () => {
+  for (const pages of [0, -2, Number.NaN, null]) {
+    const r = computeRecitationSafetyWithRules({ pages, mistakes: 0, prompts: 0 }, DEFAULT_TEACHER_GRADING_RULES);
+    assert.equal(r.safety, 0);
+    assert.equal(r.evaluation, 'not_rated');
+    assert.equal(r.grade, 'غير مقيّم');
+    assert.equal(r.label, 'غير مقيّم');
+    assert.equal(r.passed, false);
+  }
+});
+
+test('R02: computeRecitationSafetyWithRules uses custom mistakePenalty and reconciles excellent alias', () => {
+  const rules = normalizeGradingRules({
+    recitation: {
+      mistakePenalty: 10,
+      promptPenalty: 5,
+      passMark: 70,
+      veryGoodMark: 80,
+      excellent: 90,
+      maxMistakesPerPage: 1,
+      maxPromptsPerPage: 2,
+    },
+  });
+  assert.equal(rules.recitation.excellentMark, 90);
+  const res = computeRecitationSafetyWithRules({ pages: 1, mistakes: 1, prompts: 0 }, rules);
+  assert.equal(res.safety, 90);
+  assert.equal(res.evaluation, 'excellent');
+  assert.equal(res.grade, 'ممتاز');
+  assert.equal(res.passed, true);
+  assert.equal(res.overLimit, false);
+
+  const aliasSnake = normalizeGradingRules({ recitation: { excellent_mark: 95, pass_mark: 75 } });
+  assert.equal(aliasSnake.recitation.excellentMark, 95);
+  assert.equal(aliasSnake.recitation.passMark, 75);
+});
+
+test('R03: overLimitPage and per-page limits cap safety at failCap = passMark - 0.1', () => {
+  const rules = normalizeGradingRules({
+    recitation: {
+      mistakePenalty: 5,
+      promptPenalty: 2,
+      passMark: 75,
+      veryGoodMark: 85,
+      excellentMark: 92,
+      maxMistakesPerPage: 1,
+      maxPromptsPerPage: 2,
+    },
+  });
+  // Explicit overLimitPage flag overrides high raw safety (95 -> 74.9)
+  const flagged = computeRecitationSafetyWithRules({ pages: 1, mistakes: 1, prompts: 0, overLimitPage: true }, rules);
+  assert.equal(flagged.overLimit, true);
+  assert.equal(flagged.failCap, 74.9);
+  assert.equal(flagged.safety, 74.9);
+  assert.equal(flagged.passed, false);
+  assert.equal(flagged.evaluation, 'repeat');
+
+  // Exceeding maxMistakesPerPage (2 > 1 on 1 page) triggers failCap (90 -> 74.9)
+  const overMist = computeRecitationSafetyWithRules({ pages: 1, mistakes: 2, prompts: 0 }, rules);
+  assert.equal(overMist.overLimit, true);
+  assert.equal(overMist.safety, 74.9);
+  assert.equal(overMist.passed, false);
+  assert.equal(overMist.evaluation, 'repeat');
+
+  // Exceeding maxPromptsPerPage (3 > 2 on 1 page) triggers failCap (94 -> 74.9)
+  const overPrompt = computeRecitationSafetyWithRules({ pages: 1, mistakes: 0, prompts: 3 }, rules);
+  assert.equal(overPrompt.overLimit, true);
+  assert.equal(overPrompt.safety, 74.9);
+  assert.equal(overPrompt.passed, false);
+});
+
+test('R04/T06: buildGradingRulesSnapshot and resolveEffectiveGradingRules enforce DEC-01', () => {
+  const oldRules = normalizeGradingRules({
+    recitation: { mistakePenalty: 10, passMark: 70, veryGoodMark: 80, excellentMark: 90 },
+  });
+  const newRules = normalizeGradingRules({
+    recitation: { mistakePenalty: 25, passMark: 80, veryGoodMark: 88, excellentMark: 95 },
+  });
+  const snapshot = buildGradingRulesSnapshot(oldRules, '2027-01-01T00:00:00Z');
+  assert.equal(snapshot.rules_version, 'teacher_v1');
+  assert.equal(snapshot.captured_at, '2027-01-01T00:00:00Z');
+  assert.equal(snapshot.recitation.mistakePenalty, 10);
+
+  // Existing entry with snapshot keeps historical coefficients
+  const resolvedExisting = resolveEffectiveGradingRules(
+    { id: 'rec-1', selection_data: { grading_rules_snapshot: snapshot } },
+    newRules
+  );
+  assert.equal(resolvedExisting.recitation.mistakePenalty, 10);
+  assert.equal(resolvedExisting.recitation.passMark, 70);
+
+  // Legacy entry without snapshot returns null so historical scores are not silently mutated
+  const resolvedLegacy = resolveEffectiveGradingRules({ id: 'rec-legacy', selection_data: {} }, newRules);
+  assert.equal(resolvedLegacy, null);
+
+  // New entry (no existingEntry) uses current rules
+  const resolvedNew = resolveEffectiveGradingRules(null, newRules);
+  assert.equal(resolvedNew.recitation.mistakePenalty, 25);
+  assert.equal(resolvedNew.recitation.passMark, 80);
 });

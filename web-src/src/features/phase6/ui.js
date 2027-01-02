@@ -1,4 +1,6 @@
-/* Halaqati Web — Phase 6 UI: Compact Org & Plans Attention Banner computed strictly from live state and cached RPC counts. */
+/* Halaqati Web — Phase 6 UI: Compact Org & Plans Attention Banner computed strictly from live state.
+   DEC-05 note: an optional server-side aggregate RPC (e.g. org_attention_summary) can later replace
+   multi-query client reads and the 120-day/5000-row route preview scan without changing this UI contract. */
 (function () {
   'use strict';
   if (typeof window.NX === 'undefined' || typeof state === 'undefined') return;
@@ -15,11 +17,16 @@
     owner: '',
     apprAt: 0,
     apprBusy: false,
-    pendingApprovalsCount: 0,
+    pendingApprovalsCount: null, // null = unknown/loading/error, 0 = confirmed empty
+    pendingApprovalsError: false,
     guardAt: 0,
     guardBusy: false,
-    linkedGuardianIds: null,
-    routeDoneCount: 0,
+    linkedGuardianIds: null, // null = unknown/loading/error, Set() = confirmed empty
+    guardianError: false,
+    routeAt: 0,
+    routeBusy: false,
+    routeDoneCount: null, // null = unknown/loading/error/unavailable, never hardcoded 0
+    routeDoneError: false,
   };
 
   function ensureOwner() {
@@ -28,60 +35,117 @@
       cache.owner = key;
       cache.apprAt = 0;
       cache.apprBusy = false;
-      cache.pendingApprovalsCount = 0;
+      cache.pendingApprovalsCount = null;
+      cache.pendingApprovalsError = false;
       cache.guardAt = 0;
       cache.guardBusy = false;
       cache.linkedGuardianIds = null;
-      cache.routeDoneCount = 0;
+      cache.guardianError = false;
+      cache.routeAt = 0;
+      cache.routeBusy = false;
+      cache.routeDoneCount = null;
+      cache.routeDoneError = false;
     }
   }
 
-  function refreshLiveCounts() {
+  function refreshLiveCounts({ force = false } = {}) {
     ensureOwner();
     if (!isOnline() || !isMgr()) return;
     const activeOwner = cache.owner;
     const now = Date.now();
 
-    if (!cache.apprBusy && now - cache.apprAt > 60000) {
+    if (!cache.apprBusy && (force || now - cache.apprAt > 60000)) {
       cache.apprBusy = true;
       cache.apprAt = now;
       Promise.resolve(db.rpc('rc_pending_requests'))
         .then((r) => {
           if (cache.owner !== activeOwner) return;
-          const next = Array.isArray(r?.data) ? r.data.length : 0;
-          const changed = next !== cache.pendingApprovalsCount;
+          if (!r || r.error || !Array.isArray(r.data)) {
+            const changed = cache.pendingApprovalsCount !== null || !cache.pendingApprovalsError;
+            cache.pendingApprovalsCount = null;
+            cache.pendingApprovalsError = true;
+            if (changed) remountBanner();
+            return;
+          }
+          const next = r.data.length;
+          const changed = next !== cache.pendingApprovalsCount || cache.pendingApprovalsError;
           cache.pendingApprovalsCount = next;
+          cache.pendingApprovalsError = false;
           if (changed) remountBanner();
         })
-        .catch(() => {})
+        .catch(() => {
+          if (cache.owner !== activeOwner) return;
+          const changed = cache.pendingApprovalsCount !== null || !cache.pendingApprovalsError;
+          cache.pendingApprovalsCount = null;
+          cache.pendingApprovalsError = true;
+          if (changed) remountBanner();
+        })
         .finally(() => { if (cache.owner === activeOwner) cache.apprBusy = false; });
     }
 
-    if (!cache.guardBusy && now - cache.guardAt > 300000) {
+    if (!cache.guardBusy && (force || now - cache.guardAt > 300000)) {
       cache.guardBusy = true;
       cache.guardAt = now;
-      Promise.resolve(db.from('student_guardians').select('student_id').limit(5000))
-        .then((r) => {
-          if (cache.owner !== activeOwner || r?.error) return;
-          const linked = new Set((r?.data || []).map((x) => x.student_id).filter(Boolean));
-          if (!linked.size) return; // Empty read must never fabricate missing-guardian warnings.
-          const changed = !cache.linkedGuardianIds || linked.size !== cache.linkedGuardianIds.size;
-          cache.linkedGuardianIds = linked;
+      P6.fetchAllStudentGuardianIds(db, { pageSize: 1000 })
+        .then((res) => {
+          if (cache.owner !== activeOwner) return;
+          if (!res || !res.ok || !(res.ids instanceof Set)) {
+            const changed = cache.linkedGuardianIds !== null || !cache.guardianError;
+            cache.linkedGuardianIds = null;
+            cache.guardianError = true;
+            if (changed) remountBanner();
+            return;
+          }
+          const changed = !P6.areIdSetsEqual(cache.linkedGuardianIds, res.ids) || cache.guardianError;
+          cache.linkedGuardianIds = res.ids;
+          cache.guardianError = false;
           if (changed) remountBanner();
         })
-        .catch(() => {})
+        .catch(() => {
+          if (cache.owner !== activeOwner) return;
+          const changed = cache.linkedGuardianIds !== null || !cache.guardianError;
+          cache.linkedGuardianIds = null;
+          cache.guardianError = true;
+          if (changed) remountBanner();
+        })
         .finally(() => { if (cache.owner === activeOwner) cache.guardBusy = false; });
+    }
+
+    if (!cache.routeBusy && (force || now - cache.routeAt > 300000)) {
+      if (typeof window.rc27RebasePreviews !== 'function' || state.smartPlansAvailable !== true) {
+        if (cache.routeDoneCount !== null) {
+          cache.routeDoneCount = null;
+          remountBanner();
+        }
+      } else {
+        cache.routeBusy = true;
+        cache.routeAt = now;
+        Promise.resolve()
+          .then(() => window.rc27RebasePreviews())
+          .then((prevs) => {
+            if (cache.owner !== activeOwner) return;
+            const next = P6.computeRouteDoneCount(prevs);
+            const failed = next === null;
+            const changed = next !== cache.routeDoneCount || failed !== cache.routeDoneError;
+            cache.routeDoneCount = next;
+            cache.routeDoneError = failed;
+            if (changed) remountBanner();
+          })
+          .catch(() => {
+            if (cache.owner !== activeOwner) return;
+            const changed = cache.routeDoneCount !== null || !cache.routeDoneError;
+            cache.routeDoneCount = null;
+            cache.routeDoneError = true;
+            if (changed) remountBanner();
+          })
+          .finally(() => { if (cache.owner === activeOwner) cache.routeBusy = false; });
+      }
     }
   }
 
   function computeNoGuardianCount(students) {
-    if (!isMgr() || !cache.linkedGuardianIds || !cache.linkedGuardianIds.size) return 0;
-    let count = 0;
-    for (const s of students) {
-      if (!s || !s.id || (s.status || 'active') !== 'active') continue;
-      if (!cache.linkedGuardianIds.has(s.id)) count++;
-    }
-    return count;
+    if (!isMgr()) return 0;
+    return P6.computeNoGuardianCount(students, cache.linkedGuardianIds);
   }
 
   function programHalaqaIds() {
@@ -93,43 +157,57 @@
     return ids;
   }
 
+  function resolvedSmartPlansForCount() {
+    if (state.smartPlansAvailable === true) return Array.isArray(state.smartPlans) ? state.smartPlans : [];
+    if (state.smartPlansAvailable === false) return null;
+    if (Array.isArray(state.smartPlans) && state.smartPlans.length > 0) return state.smartPlans;
+    return null;
+  }
+
   function buildAttentionEl() {
     ensureOwner();
     const students = state.students || [];
-    const smartPlans = state.smartPlans || state.plans || [];
+    const smartPlans = resolvedSmartPlansForCount();
     const td = todayIso();
-    const noPlanCount = typeof P6.computeNoPlanCount === 'function'
-      ? P6.computeNoPlanCount(students, smartPlans, td, programHalaqaIds())
-      : 0;
+    const noPlanCount = P6.computeNoPlanCount(students, smartPlans, td, programHalaqaIds());
     const noGuardianCount = computeNoGuardianCount(students);
 
     const sum = P6.computeOrgAttentionSummary({
       todayIso: td,
       students,
-      smartPlans,
+      smartPlans: smartPlans || [],
       pendingApprovalsCount: isMgr() ? cache.pendingApprovalsCount : 0,
       noPlanCount,
       noGuardianCount,
-      routeDoneCount: cache.routeDoneCount,
+      routeDoneCount: isMgr() ? cache.routeDoneCount : 0,
     });
-    if (!sum.totalAttention) return null;
+
+    const mgr = isMgr();
+    const anyError = mgr && (cache.pendingApprovalsError || cache.guardianError || cache.routeDoneError);
 
     // Prioritize Android OrgAttentionCard / PlansNeedAttentionCard metrics first.
     const chips = [];
-    if (sum.noPlanCount) chips.push({ label: `${sum.noPlanCount} بدون خطة`, page: 'plans', cls: 'is-gold' });
-    if (sum.noGuardianCount) chips.push({ label: `${sum.noGuardianCount} بلا ولي أمر`, page: 'students', cls: 'is-warn' });
-    if (sum.routeDoneCount) chips.push({ label: `${sum.routeDoneCount} أتمّوا المسار`, page: 'plans', cls: 'is-gold' });
-    if (sum.inactiveWithActivePlanCount) chips.push({ label: `${sum.inactiveWithActivePlanCount} غير نشط بخطة فعالة`, page: 'students', cls: 'is-warn' });
-    if (sum.pendingApprovalsCount) chips.push({ label: `${sum.pendingApprovalsCount} طلبات موافقة معلّقة`, page: 'approvals', cls: 'is-gold' });
-    if (sum.plansEndingSoonCount) chips.push({ label: `${sum.plansEndingSoonCount} خطة تنتهي خلال 7 أيام`, page: 'plans', cls: 'is-gold' });
-    if (sum.missingIdentityCount) chips.push({ label: `${sum.missingIdentityCount} طالب بياناته ناقصة`, page: 'students', cls: '' });
+    if (sum.noPlanCount != null && sum.noPlanCount > 0) chips.push({ label: `${sum.noPlanCount} بدون خطة`, page: 'plans', cls: 'is-gold' });
+    if (sum.noGuardianCount != null && sum.noGuardianCount > 0) chips.push({ label: `${sum.noGuardianCount} بلا ولي أمر`, page: 'students', cls: 'is-warn' });
+    else if (mgr && cache.guardianError) chips.push({ label: 'بلا ولي أمر: غير متاح', page: 'students', cls: 'is-warn' });
+    if (sum.routeDoneCount != null && sum.routeDoneCount > 0) chips.push({ label: `${sum.routeDoneCount} أتمّوا المسار`, page: 'plans', cls: 'is-gold' });
+    else if (mgr && cache.routeDoneError) chips.push({ label: 'أتمّوا المسار: غير متاح', page: 'plans', cls: '' });
+    if (sum.inactiveWithActivePlanCount > 0) chips.push({ label: `${sum.inactiveWithActivePlanCount} غير نشط بخطة فعالة`, page: 'students', cls: 'is-warn' });
+    if (sum.pendingApprovalsCount != null && sum.pendingApprovalsCount > 0) chips.push({ label: `${sum.pendingApprovalsCount} طلبات موافقة معلّقة`, page: 'approvals', cls: 'is-gold' });
+    else if (mgr && cache.pendingApprovalsError) chips.push({ label: 'طلبات الموافقة: غير متاح', page: 'approvals', cls: 'is-warn' });
+    if (sum.plansEndingSoonCount > 0) chips.push({ label: `${sum.plansEndingSoonCount} خطة تنتهي خلال 7 أيام`, page: 'plans', cls: 'is-gold' });
+    if (sum.missingIdentityCount > 0) chips.push({ label: `${sum.missingIdentityCount} طالب بياناته ناقصة`, page: 'students', cls: '' });
+
+    if (!sum.totalAttention && !chips.length) return null;
 
     const el = document.createElement('section');
     el.className = 'p456-attention';
     el.setAttribute('aria-label', 'نقاط تحتاج متابعة');
     const title = document.createElement('b');
     title.className = 'p456-att-title';
-    title.textContent = `متابعات تحتاج انتباهك (${sum.totalAttention})`;
+    title.textContent = sum.hasUnavailableMetrics && mgr
+      ? `متابعات تحتاج انتباهك (${sum.totalAttention > 0 ? sum.totalAttention : '—'})`
+      : `متابعات تحتاج انتباهك (${sum.totalAttention})`;
     const row = document.createElement('div');
     row.className = 'p456-att-chips';
     chips.forEach((c) => {
@@ -140,6 +218,14 @@
       btn.addEventListener('click', () => { if (typeof go === 'function') go(c.page); });
       row.appendChild(btn);
     });
+    if (anyError) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'p456-att-chip';
+      retryBtn.textContent = 'إعادة المحاولة';
+      retryBtn.addEventListener('click', () => refreshLiveCounts({ force: true }));
+      row.appendChild(retryBtn);
+    }
     el.append(title, row);
     return el;
   }
@@ -182,5 +268,5 @@
   if (document.body) mo.observe(document.body, { childList: true, subtree: true });
   else document.addEventListener('DOMContentLoaded', () => mo.observe(document.body, { childList: true, subtree: true }));
 
-  window.HalaqatiP6UI = { injectAttentionBanner, remountBanner };
+  window.HalaqatiP6UI = { injectAttentionBanner, remountBanner, refreshLiveCounts };
 })();

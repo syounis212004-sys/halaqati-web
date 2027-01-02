@@ -528,10 +528,11 @@
   window.rc27PhaseTransitionSave=function(planId,fromId,toId){guard(async()=>{const plan=S().plans.find(p=>p.id===planId);
     try{await P().transition(planId,fromId,toId,[{studentId:plan.student_id,completed:num('rctDone')||0,target:num('rctTarget'),carry:num('rctCarry')||0,sardOverride:num('rctOverride')}]);closeDlg();toastMsg('تم الانتقال');rc27RefreshPhases()}catch(e){showErr(e.message||String(e))}})};
 
-  // ================= bulk Hifz → Sard cycle (SmartPlanBulkCycleSheet) =================
+  // ================= bulk Hifz → Sard cycle & days-only editors (SmartPlanBulkCycleSheet) =================
   const bulkRoot=()=>document.querySelector(`#${DID} .nph-form[data-kind="bulk"]`);
   const bn=v=>{v=Number(v)||0;return Math.abs(v-Math.round(v))<.005?String(Math.round(v)):v.toFixed(1)};
   const PD=()=>window.HalaqatiPhaseDays;
+  const daysText=list=>PD().cleanDays(list).map(d=>DAYS[d]).join('، ');
   function bulkReqs(){
     const root=bulkRoot(),items=window.__rc27BulkItems||[],days=picked(root,'rcb').map(Number);
     const picks=[...root.querySelectorAll('.rcb-pick:checked')].map(x=>+x.dataset.n);
@@ -544,7 +545,42 @@
     });
     return {reqs,invalid,picks,days};
   }
+  function bulkDaysReqs(kind){
+    const root=bulkRoot();if(!root)return {targets:[],invalid:0,picks:[],days:[]};
+    const isSard=kind==='sard_days';
+    const items=(isSard?window.__rc27BulkSardItems:window.__rc27BulkHifzItems)||[];
+    const common=picked(root,isSard?'rcbs':'rcbh').map(Number);
+    const initial=isSard?window.__rc27BulkSardInitialDays:window.__rc27BulkHifzInitialDays;
+    const picks=[...root.querySelectorAll(isSard?'.rcbs-pick:checked':'.rcbh-pick:checked')].map(x=>+x.dataset.n);
+    let invalid=0;const targets=[];
+    picks.forEach(n=>{
+      const i=items[n];if(!i)return;
+      const custom=picked(root,(isSard?'rcbsw':'rcbhw')+n).map(Number);
+      const existing=isSard?i.sard?.schedule_weekdays:i.plan?.schedule_weekdays;
+      const weekdays=PD().resolveBulkDays({custom,common,initial,existing});
+      if(weekdays.length)targets.push({item:i,weekdays,isCustom:custom.length>0});else invalid++;
+    });
+    return {targets,invalid,picks,days:common};
+  }
+  function setBulkFooter(tab,count,enabled){
+    const btn=document.getElementById('nphBulkGo');if(!btn)return;
+    const sp=btn.querySelector('span');
+    if(tab==='sard_days'){
+      if(sp)sp.textContent=`تعديل أيام السرد فقط (${count}) بدون مرحلة جديدة`;
+      btn.setAttribute('onclick','rc27BulkSardDaysPreview()');
+      btn.disabled=!enabled;
+    }else if(tab==='hifz_days'){
+      if(sp)sp.textContent=`تعديل أيام الحفظ فقط (${count})`;
+      btn.setAttribute('onclick','rc27BulkHifzDaysPreview()');
+      btn.disabled=!enabled;
+    }else{
+      if(sp)sp.textContent=`معاينة وإعتماد الانتقال الجماعي (${count})`;
+      btn.setAttribute('onclick','rc27BulkPreview()');
+      btn.disabled=!enabled;
+    }
+  }
   function bulkSummary(root){
+    const tab=root.dataset.tab||'cycle';
     const items=window.__rc27BulkItems||[],b=bulkReqs(),sel=b.picks.map(n=>items[n]);
     const done=sel.reduce((x,i)=>x+(i.done||0),0),tgt=sel.reduce((x,i)=>x+Math.max(0,i.target||0),0);
     const noPh=sel.filter(i=>!i.hf&&!i.sard).length,inSard=sel.filter(i=>i.sard&&['active','completed'].includes(stateOf(i.sard.id,i.plan.student_id)?.status)).length;
@@ -552,54 +588,139 @@
     if(el)el.innerHTML=`<b>المعاينة العامة</b><p>المحدد: ${sel.length} من ${items.length} طالب</p><p>الحفظ الحالي: ${bn(done)} / ${bn(tgt)} صفحة</p>${noPh?`<p class="nph-ok">${noPh} خطة بدون مراحل: سيتم إنشاء مرحلتي الحفظ والسرد تلقائيًا.</p>`:''}${inSard?`<small class="nph-sub">${inSard} طالب لديهم سرد نشط/مكتمل؛ لن تُفقد حالتهم، وأي إعادة تشغيل ستكون idempotent.</small>`:''}`;
     const sat=document.getElementById('nphSat');if(sat)sat.hidden=!b.days.includes(6);
     const commonOk=val('rcbHE')>=val('rcbHS')&&val('rcbSS')>val('rcbHE')&&val('rcbSE')>=val('rcbSS')&&num('rcbT')>0&&b.days.length>0&&val('rcbHS')&&val('rcbSS');
-    const btn=document.getElementById('nphBulkGo');if(btn)btn.disabled=!(commonOk&&sel.length);
-    root.querySelectorAll('.nph-brow').forEach(r=>{
+    root.querySelectorAll('[data-panel="cycle"] .nph-brow').forEach(r=>{
       const n=r.dataset.n,any=['HS','HE','SS','SE','T','R'].some(k=>val('rcbi'+n+k)!=='')||picked(root,'rcbw'+n).length>0;
       r.classList.toggle('cust',any);const t=r.querySelector('.nph-cust-btn span');if(t)t.textContent=any?'مخصص':'تخصيص';
       r.classList.toggle('off',!r.querySelector('.rcb-pick').checked);
     });
+    // Sard days only panel
+    const sd=bulkDaysReqs('sard_days'),sdItems=window.__rc27BulkSardItems||[];
+    const sdSum=document.getElementById('nphBulkSardSum');
+    if(sdSum)sdSum.innerHTML=`<b>معاينة أيام السرد فقط</b><p>المحدد: ${sd.picks.length} من ${sdItems.length} طالب لديهم مرحلة سرد نشطة</p><small class="nph-sub">لا تُنشأ مراحل جديدة، ولا يتغير الهدف أو التواريخ أو الإنجاز.</small>`;
+    const satS=document.getElementById('nphSatSard');if(satS)satS.hidden=!sd.days.includes(6);
+    root.querySelectorAll('[data-panel="sard_days"] .nph-brow').forEach(r=>{
+      const n=r.dataset.n,any=picked(root,'rcbsw'+n).length>0;
+      r.classList.toggle('cust',any);const t=r.querySelector('.nph-cust-btn span');if(t)t.textContent=any?'مخصص':'تخصيص';
+      r.classList.toggle('off',!r.querySelector('.rcbs-pick').checked);
+    });
+    // Hifz days only panel
+    const hd=bulkDaysReqs('hifz_days'),hdItems=window.__rc27BulkHifzItems||[];
+    const hdSum=document.getElementById('nphBulkHifzSum');
+    if(hdSum)hdSum.innerHTML=`<b>معاينة أيام الحفظ فقط</b><p>المحدد: ${hd.picks.length} من ${hdItems.length} طالب لديهم خطة حفظ فعّالة</p><small class="nph-sub">يُحدَّث جدول أيام الحفظ في الخطة الذكية فقط بدون إنشاء مراحل أو المساس بأيام السرد.</small>`;
+    const satH=document.getElementById('nphSatHifz');if(satH)satH.hidden=!hd.days.includes(6);
+    root.querySelectorAll('[data-panel="hifz_days"] .nph-brow').forEach(r=>{
+      const n=r.dataset.n,any=picked(root,'rcbhw'+n).length>0;
+      r.classList.toggle('cust',any);const t=r.querySelector('.nph-cust-btn span');if(t)t.textContent=any?'مخصص':'تخصيص';
+      r.classList.toggle('off',!r.querySelector('.rcbh-pick').checked);
+    });
+    if(tab==='sard_days')setBulkFooter(tab,sd.targets.length,sd.targets.length>0&&sd.invalid===0&&sd.days.length>0);
+    else if(tab==='hifz_days')setBulkFooter(tab,hd.targets.length,hd.targets.length>0&&hd.invalid===0&&hd.days.length>0);
+    else setBulkFooter('cycle',sel.length,commonOk&&sel.length>0);
   }
-  window.nxBulkSearch=function(q){q=String(q||'').trim().toLowerCase();document.querySelectorAll(`#${DID} .nph-brow`).forEach(r=>{r.hidden=!!q&&!r.dataset.name.toLowerCase().includes(q)})};
-  window.nxBulkAll=function(on){document.querySelectorAll(`#${DID} .rcb-pick`).forEach(x=>{if(!x.closest('.nph-brow').hidden)x.checked=on});const r=bulkRoot();if(r)bulkSummary(r)};
-  window.nxBulkCust=function(n){const r=document.querySelector(`#${DID} .nph-brow[data-n="${n}"]`);if(r)r.classList.toggle('open')};
-  window.nxBulkReset=function(n){
-    ['HS','HE','SS','SE','T','R'].forEach(k=>{const e=document.getElementById('rcbi'+n+k);if(e)e.value=''});
-    document.querySelectorAll(`#${DID} [data-g="rcbw${n}"]`).forEach(x=>x.classList.remove('on'));const r=bulkRoot();if(r)bulkSummary(r);
+  window.nxBulkTab=function(tab){
+    const root=bulkRoot();if(!root)return;
+    window.__rc27BulkTab=tab;root.dataset.tab=tab;
+    root.querySelectorAll('.nph-btab').forEach(b=>{const on=b.dataset.tab===tab;b.classList.toggle('on',on);b.setAttribute('aria-selected',on?'true':'false')});
+    root.querySelectorAll('[data-panel]').forEach(p=>{p.hidden=p.dataset.panel!==tab});
+    const err=document.getElementById('nphErr');if(err)err.hidden=true;
+    bulkSummary(root);
   };
-  window.rc27BulkCycle=async function(){
+  window.nxBulkSearch=function(q,kind){
+    q=String(q||'').trim().toLowerCase();
+    const tab=kind||bulkRoot()?.dataset.tab||'cycle';
+    document.querySelectorAll(`#${DID} [data-panel="${tab}"] .nph-brow`).forEach(r=>{r.hidden=!!q&&!r.dataset.name.toLowerCase().includes(q)});
+  };
+  window.nxBulkAll=function(on,kind){
+    const r=bulkRoot();if(!r)return;
+    const tab=kind||r.dataset.tab||'cycle';
+    const cls=tab==='sard_days'?'.rcbs-pick':tab==='hifz_days'?'.rcbh-pick':'.rcb-pick';
+    r.querySelectorAll(`[data-panel="${tab}"] ${cls}`).forEach(x=>{if(!x.closest('.nph-brow').hidden)x.checked=on});
+    bulkSummary(r);
+  };
+  window.nxBulkCust=function(n,kind){
+    const tab=kind||'cycle';
+    const r=document.querySelector(`#${DID} [data-panel="${tab}"] .nph-brow[data-n="${n}"]`);
+    if(r)r.classList.toggle('open');
+  };
+  window.nxBulkReset=function(n,kind){
+    const tab=kind||'cycle';
+    if(tab==='cycle')['HS','HE','SS','SE','T','R'].forEach(k=>{const e=document.getElementById('rcbi'+n+k);if(e)e.value=''});
+    const grp=tab==='sard_days'?'rcbsw':tab==='hifz_days'?'rcbhw':'rcbw';
+    document.querySelectorAll(`#${DID} [data-g="${grp}${n}"]`).forEach(x=>{x.classList.remove('on');x.setAttribute('aria-pressed','false')});
+    const r=bulkRoot();if(r)bulkSummary(r);
+  };
+  window.rc27BulkCycle=async function(initialTab){
     await P().load(true);await loadRecsFor(plansForScope().map(p=>p.student_id));
     const t=T0(),next=addDays(t,1),eom=iso(new Date(Date.UTC(+t.slice(0,4),+t.slice(5,7),0)));
     const rows=plansForScope().filter(p=>stuOf(p.student_id)?.track_code!=='tathbit'&&p.plan_type!=='tathbit');
     const items=rows.map(plan=>{const phs=S().phases.filter(p=>p.plan_id===plan.id&&p.status!=='archived'),hf=phs.find(p=>p.phase_type==='hifz'),st=hf?stateOf(hf.id,plan.student_id):null,done=hf?P().completedPages(plan,hf,plan.student_id,st):0,target=hf?(P().progress(P().enginePhase(hf),done,t,st).target):plan.target_pages;return {plan,hf,done,target,sard:phs.find(p=>p.phase_type==='sard')}})
       .sort((a,b)=>sName(a.plan.student_id).localeCompare(sName(b.plan.student_id),'ar'));
     if(!items.length)return toastMsg('لا توجد خطط حفظ فعّالة لإدارتها جماعيًا');
+    const sardItems=items.filter(i=>i.sard&&i.sard.status==='active');
+    const hifzItems=items.filter(i=>i.plan&&i.plan.status==='active'&&i.plan.plan_type==='hifz');
     window.__rc27BulkItems=items;
+    window.__rc27BulkSardItems=sardItems;
+    window.__rc27BulkHifzItems=hifzItems;
+    const curTab=['cycle','sard_days','hifz_days'].includes(initialTab)?initialTab:'cycle';
+    window.__rc27BulkTab=curTab;
     const starts=items.map(i=>D10(i.hf?.start_date||i.plan.start_date)),cnt=new Map;starts.forEach(s=>cnt.set(s,(cnt.get(s)||0)+1));
     const mostStart=[...cnt.entries()].sort((a,b)=>b[1]-a[1])[0][0];
-    const PD=window.HalaqatiPhaseDays,defaultDays=PD.commonDays(items.map(i=>i.sard?.schedule_weekdays))||[0,1,2,3,4,5];window.__rc27BulkInitialDays=defaultDays;
-    const daysNote=PD.commonDays(items.map(i=>i.sard?.schedule_weekdays))?'الأيام المحدّدة هي أيام السرد الحالية لمعظم الطلاب. لن تتغير أيام أي طالب إلا إذا عدّلت هذه الأيام أو اخترت أياماً له.':'لا توجد مرحلة سرد حالية لهؤلاء الطلاب: هذه الأيام ستُطبَّق عليهم.';
+    const defaultDays=PD().commonDays(items.map(i=>i.sard?.schedule_weekdays))||[0,1,2,3,4,5];window.__rc27BulkInitialDays=defaultDays;
+    const sardDefaultDays=PD().commonDays(sardItems.map(i=>i.sard?.schedule_weekdays))||defaultDays;window.__rc27BulkSardInitialDays=sardDefaultDays;
+    const hifzDefaultDays=PD().commonDays(hifzItems.map(i=>i.plan?.schedule_weekdays))||[0,1,2,3,4];window.__rc27BulkHifzInitialDays=hifzDefaultDays;
+    const daysNote=PD().commonDays(items.map(i=>i.sard?.schedule_weekdays))?'الأيام المحدّدة هي أيام السرد الحالية لمعظم الطلاب. لن تتغير أيام أي طالب إلا إذا عدّلت هذه الأيام أو اخترت أياماً له.':'لا توجد مرحلة سرد حالية لهؤلاء الطلاب: هذه الأيام ستُطبَّق عليهم.';
     const routeSel=(id,blank)=>NX.select(blank?'اتجاه السرد':'اتجاه السرد',(blank?[{value:'',label:'كالموحد'}]:[]).concat([{value:ROUTE_NAS,label:'من الناس إلى البقرة'},{value:ROUTE_BAQ,label:'من البقرة إلى الناس'}]),{id,value:blank?'':ROUTE_NAS});
     const rowsHtml=items.map((i,n)=>{
       const nm=sName(i.plan.student_id),sSt=i.sard?stateOf(i.sard.id,i.plan.student_id):null,hSt=i.hf?stateOf(i.hf.id,i.plan.student_id):null;
       const hLbl=hSt?.status==='completed'?'مكتملة':hSt?.status==='active'?'نشطة':'حسب الخطة الحالية',sLbl=({completed:'مكتملة',active:'نشطة',not_started:'مجدولة'})[sSt?.status]||'لم تبدأ';
       const sT=sSt?.target_pages_override??i.sard?.target_pages??25;
-      return `<div class="nx-card nph-brow" data-n="${n}" data-name="${h(nm)}"><div class="nph-brow-h"><input type="checkbox" class="nph-check rcb-pick" data-n="${n}" checked aria-label="${h(nm)}"><div class="nph-grow"><b class="nph-name">${h(nm)}</b>${i.sard?.schedule_weekdays?.length&&!PD.sameDays(i.sard.schedule_weekdays,defaultDays)?`<small class="nph-ok">أيام السرد الحالية: ${PD.cleanDays(i.sard.schedule_weekdays).map(d=>DAYS[d]).join('، ')}</small>`:''}${!i.hf&&!i.sard?'<small class="nph-ok">لا توجد مراحل بعد · سيتم إنشاؤها عند الاعتماد</small>':''}</div><button type="button" class="nx-btn nx-text nx-small nph-cust-btn" onclick="nxBulkCust(${n})">${ic('Tune',18)}<span>تخصيص</span></button></div>
+      return `<div class="nx-card nph-brow" data-n="${n}" data-name="${h(nm)}"><div class="nph-brow-h"><input type="checkbox" class="nph-check rcb-pick" data-n="${n}" checked aria-label="${h(nm)}"><div class="nph-grow"><b class="nph-name">${h(nm)}</b>${i.sard?.schedule_weekdays?.length&&!PD().sameDays(i.sard.schedule_weekdays,defaultDays)?`<small class="nph-ok">أيام السرد الحالية: ${daysText(i.sard.schedule_weekdays)}</small>`:''}${!i.hf&&!i.sard?'<small class="nph-ok">لا توجد مراحل بعد · سيتم إنشاؤها عند الاعتماد</small>':''}</div><button type="button" class="nx-btn nx-text nx-small nph-cust-btn" onclick="nxBulkCust(${n},'cycle')">${ic('Tune',18)}<span>تخصيص</span></button></div>
         <div class="nph-two"><div class="nph-mini a"><b>مرحلة الحفظ</b><span>${bn(i.done)} / ${bn(i.target??0)} ص</span><small>${hLbl}</small></div><div class="nph-mini b"><b>مرحلة السرد</b><span>${bn(sT)} ص</span><small>${sLbl}</small></div></div>
-        <div class="nph-cust">${NX.divider()}<b class="nph-lab">تخصيص هذا الطالب فقط</b><div class="nph-two">${dateF(`rcbi${n}HS`,'بداية الحفظ','')}${dateF(`rcbi${n}HE`,'نهاية الحفظ','')}</div><div class="nph-two">${dateF(`rcbi${n}SS`,'بداية السرد','')}${dateF(`rcbi${n}SE`,'نهاية السرد','')}</div><div class="nph-two">${numField(`rcbi${n}T`,'هدف سرد خاص','')}${routeSel(`rcbi${n}R`,true)}</div>${lab('أيام السرد لهذا الطالب (اتركها فارغة للموحد)')}${dayChips('rcbw'+n,[])}${NX.btn('إزالة التخصيص والعودة للإعداد الموحد',{kind:'text',small:true,onclick:`nxBulkReset(${n})`})}</div></div>`;
+        <div class="nph-cust">${NX.divider()}<b class="nph-lab">تخصيص هذا الطالب فقط</b><div class="nph-two">${dateF(`rcbi${n}HS`,'بداية الحفظ','')}${dateF(`rcbi${n}HE`,'نهاية الحفظ','')}</div><div class="nph-two">${dateF(`rcbi${n}SS`,'بداية السرد','')}${dateF(`rcbi${n}SE`,'نهاية السرد','')}</div><div class="nph-two">${numField(`rcbi${n}T`,'هدف سرد خاص','')}${routeSel(`rcbi${n}R`,true)}</div>${lab('أيام السرد لهذا الطالب (اتركها فارغة للموحد)')}${dayChips('rcbw'+n,[])}${NX.btn('إزالة التخصيص والعودة للإعداد الموحد',{kind:'text',small:true,onclick:`nxBulkReset(${n},'cycle')`})}</div></div>`;
     }).join('');
-    dlg('إدارة جماعية للحفظ والسرد',`<div class="nph-form" data-kind="bulk" oninput="nxPhChanged(this)" onchange="nxPhChanged(this)">
-      <p class="nph-sub">أغلق مرحلة الحفظ وابدأ/جدول السرد لجميع الطلاب مرة واحدة، مع تخصيص أي طالب عند الحاجة.</p>
-      <div class="nx-card nph-common"><b class="nph-card-t">الإعداد الموحد</b>
-        <div class="nph-two">${dateF('rcbHS','بداية الحفظ',mostStart)}${dateF('rcbHE','نهاية الحفظ',t)}</div>
-        <div class="nph-two">${dateF('rcbSS','بداية السرد',next)}${dateF('rcbSE','نهاية السرد',eom<next?next:eom)}</div>
-        ${numField('rcbT','هدف السرد الموحد بالصفحات',25,{hint:'الافتراضي 25 صفحة. هدف الحفظ يبقى مختلفًا لكل طالب.'})}
-        ${routeSel('rcbR',false)}
-        ${lab('أيام السرد')}${dayChips('rcb',defaultDays)}<p class="nph-sub" id="nphDaysNote">${daysNote}</p>
-        <p class="nph-err" id="nphSat" hidden>تنبيه: السبت إجازة ثابتة في الحلقة؛ اختره فقط إذا أردت مرحلة استثنائية.</p>
+    const sardRowsHtml=sardItems.map((i,n)=>{
+      const nm=sName(i.plan.student_id),curDays=daysText(i.sard?.schedule_weekdays);
+      const sSt=stateOf(i.sard.id,i.plan.student_id),sT=sSt?.target_pages_override??i.sard?.target_pages??25;
+      return `<div class="nx-card nph-brow" data-n="${n}" data-name="${h(nm)}"><div class="nph-brow-h"><input type="checkbox" class="nph-check rcbs-pick" data-n="${n}" checked aria-label="${h(nm)}"><div class="nph-grow"><b class="nph-name">${h(nm)}</b><small class="nph-sub">الأيام الحالية: ${h(curDays||'—')}</small><small class="nph-sub">${D10(i.sard.start_date)} ← ${D10(i.sard.end_date)} · هدف ${bn(sT)} ص</small></div><button type="button" class="nx-btn nx-text nx-small nph-cust-btn" onclick="nxBulkCust(${n},'sard_days')">${ic('Tune',18)}<span>تخصيص</span></button></div>
+        <div class="nph-cust">${NX.divider()}<b class="nph-lab">أيام السرد لهذا الطالب فقط (اتركها فارغة للموحد)</b>${dayChips('rcbsw'+n,[])}${NX.btn('إزالة التخصيص والعودة للإعداد الموحد',{kind:'text',small:true,onclick:`nxBulkReset(${n},'sard_days')`})}</div></div>`;
+    }).join('');
+    const hifzRowsHtml=hifzItems.map((i,n)=>{
+      const nm=sName(i.plan.student_id),curDays=daysText(i.plan?.schedule_weekdays);
+      return `<div class="nx-card nph-brow" data-n="${n}" data-name="${h(nm)}"><div class="nph-brow-h"><input type="checkbox" class="nph-check rcbh-pick" data-n="${n}" checked aria-label="${h(nm)}"><div class="nph-grow"><b class="nph-name">${h(nm)}</b><small class="nph-sub">أيام الحفظ الحالية: ${h(curDays||'—')}</small><small class="nph-sub">${D10(i.plan.start_date)} ← ${D10(i.plan.end_date)} · هدف ${bn(i.plan.target_pages??0)} ص</small></div><button type="button" class="nx-btn nx-text nx-small nph-cust-btn" onclick="nxBulkCust(${n},'hifz_days')">${ic('Tune',18)}<span>تخصيص</span></button></div>
+        <div class="nph-cust">${NX.divider()}<b class="nph-lab">أيام الحفظ لهذا الطالب فقط (اتركها فارغة للموحد)</b>${dayChips('rcbhw'+n,[])}${NX.btn('إزالة التخصيص والعودة للإعداد الموحد',{kind:'text',small:true,onclick:`nxBulkReset(${n},'hifz_days')`})}</div></div>`;
+    }).join('');
+    const tabBtn=(k,label,cnt,icon)=>`<button type="button" role="tab" aria-selected="${k===curTab?'true':'false'}" aria-controls="nphPanel-${k}" class="nx-chip nph-btab ${k===curTab?'on':''}" data-tab="${k}" onclick="nxBulkTab('${k}')">${ic(icon,17)}<span>${label} (${cnt})</span></button>`;
+    const tabsHtml=`<div class="nx-chips wrap" role="tablist" aria-label="خيارات الإدارة الجماعية">${tabBtn('cycle','دورة جديدة (حفظ ← سرد)',items.length,'Groups')}${tabBtn('sard_days','أيام السرد فقط',sardItems.length,'RecordVoiceOver')}${tabBtn('hifz_days','أيام الحفظ فقط',hifzItems.length,'MenuBook')}</div>`;
+    dlg('إدارة جماعية للحفظ والسرد',`<div class="nph-form" data-kind="bulk" data-tab="${curTab}" oninput="nxPhChanged(this)" onchange="nxPhChanged(this)">
+      ${tabsHtml}
+      <div id="nphPanel-cycle" role="tabpanel" data-panel="cycle" ${curTab==='cycle'?'':'hidden'}>
+        <p class="nph-sub">أغلق مرحلة الحفظ وابدأ/جدول السرد لجميع الطلاب مرة واحدة، مع تخصيص أي طالب عند الحاجة.</p>
+        <div class="nx-card nph-common"><b class="nph-card-t">الإعداد الموحد</b>
+          <div class="nph-two">${dateF('rcbHS','بداية الحفظ',mostStart)}${dateF('rcbHE','نهاية الحفظ',t)}</div>
+          <div class="nph-two">${dateF('rcbSS','بداية السرد',next)}${dateF('rcbSE','نهاية السرد',eom<next?next:eom)}</div>
+          ${numField('rcbT','هدف السرد الموحد بالصفحات',25,{hint:'الافتراضي 25 صفحة. هدف الحفظ يبقى مختلفًا لكل طالب.'})}
+          ${routeSel('rcbR',false)}
+          ${lab('أيام السرد')}${dayChips('rcb',defaultDays)}<p class="nph-sub" id="nphDaysNote">${daysNote}</p>
+          <p class="nph-err" id="nphSat" hidden>تنبيه: السبت إجازة ثابتة في الحلقة؛ اختره فقط إذا أردت مرحلة استثنائية.</p>
+        </div>
+        ${NX.search('','بحث باسم الطالب',{oninput:"nxBulkSearch(this.value,'cycle')"})}
+        <div class="nx-card nph-sum"><div id="nphBulkSum"></div><div class="nph-actions">${NX.btn('تحديد الكل',{kind:'text',small:true,onclick:"nxBulkAll(true,'cycle')"})}${NX.btn('إلغاء الكل',{kind:'text',small:true,onclick:"nxBulkAll(false,'cycle')"})}</div></div>
+        <div class="nph-brows">${rowsHtml}</div>
       </div>
-      ${NX.search('','بحث باسم الطالب',{oninput:'nxBulkSearch(this.value)'})}
-      <div class="nx-card nph-sum"><div id="nphBulkSum"></div><div class="nph-actions">${NX.btn('تحديد الكل',{kind:'text',small:true,onclick:'nxBulkAll(true)'})}${NX.btn('إلغاء الكل',{kind:'text',small:true,onclick:'nxBulkAll(false)'})}</div></div>
-      <div class="nph-brows">${rowsHtml}</div>
+      <div id="nphPanel-sard_days" role="tabpanel" data-panel="sard_days" ${curTab==='sard_days'?'':'hidden'}>
+        <p class="nph-sub">عدّل أيام مرحلة السرد النشطة فقط دون إنشاء مرحلة جديدة أو تغيير الهدف أو التواريخ أو المنجز.</p>
+        ${sardItems.length?`<div class="nx-card nph-common"><b class="nph-card-t">أيام السرد الموحدة</b>${dayChips('rcbs',sardDefaultDays)}<p class="nph-sub">الأيام المحدّدة هي أيام السرد الحالية لمعظم الطلاب. لن تتغير أيام أي طالب إلا إذا عدّلت هذه الأيام أو اخترت أياماً له.</p><p class="nph-err" id="nphSatSard" hidden>تنبيه: السبت إجازة ثابتة في الحلقة؛ اختره فقط إذا أردت أياماً استثنائية.</p></div>
+        ${NX.search('','بحث باسم الطالب',{oninput:"nxBulkSearch(this.value,'sard_days')"})}
+        <div class="nx-card nph-sum"><div id="nphBulkSardSum"></div><div class="nph-actions">${NX.btn('تحديد الكل',{kind:'text',small:true,onclick:"nxBulkAll(true,'sard_days')"})}${NX.btn('إلغاء الكل',{kind:'text',small:true,onclick:"nxBulkAll(false,'sard_days')"})}</div></div>
+        <div class="nph-brows">${sardRowsHtml}</div>`:NX.empty('لا يوجد طلاب لديهم مرحلة سرد نشطة حالياً.',{icon:'EventBusy'})}
+      </div>
+      <div id="nphPanel-hifz_days" role="tabpanel" data-panel="hifz_days" ${curTab==='hifz_days'?'':'hidden'}>
+        <p class="nph-sub">عدّل أيام الحفظ في الخطة الذكية فقط دون إنشاء مرحلة جديدة أو المساس بأيام مرحلة السرد.</p>
+        ${hifzItems.length?`<div class="nx-card nph-common"><b class="nph-card-t">أيام الحفظ الموحدة</b>${dayChips('rcbh',hifzDefaultDays)}<p class="nph-sub">الأيام المحدّدة هي أيام الحفظ الحالية لمعظم الطلاب. لن تتغير أيام أي طالب إلا إذا عدّلت هذه الأيام أو اخترت أياماً له.</p><p class="nph-err" id="nphSatHifz" hidden>تنبيه: السبت إجازة ثابتة في الحلقة؛ اختره فقط إذا أردت أياماً استثنائية.</p></div>
+        ${NX.search('','بحث باسم الطالب',{oninput:"nxBulkSearch(this.value,'hifz_days')"})}
+        <div class="nx-card nph-sum"><div id="nphBulkHifzSum"></div><div class="nph-actions">${NX.btn('تحديد الكل',{kind:'text',small:true,onclick:"nxBulkAll(true,'hifz_days')"})}${NX.btn('إلغاء الكل',{kind:'text',small:true,onclick:"nxBulkAll(false,'hifz_days')"})}</div></div>
+        <div class="nph-brows">${hifzRowsHtml}</div>`:NX.empty('لا يوجد طلاب لديهم خطة حفظ فعّالة حالياً.',{icon:'EventBusy'})}
+      </div>
       <div class="nx-notice nx-s-danger" id="nphErr" hidden></div></div>`,
       {cls:'nph-wide',footer:`${cancelBtn()}${NX.btn('معاينة وإعتماد الانتقال الجماعي',{kind:'filled',icon:'RecordVoiceOver',id:'nphBulkGo',onclick:'rc27BulkPreview()'})}`});
     const r=bulkRoot();if(r)bulkSummary(r);
@@ -608,7 +729,7 @@
     const root=bulkRoot();if(!root)return;const b=bulkReqs();
     if(!b.picks.length)return showErr('لم يتم تحديد أي طالب');
     if(!b.days.length)return showErr('اختر يوم سرد واحدًا على الأقل');
-    const custom=b.picks.filter(n=>root.querySelector(`.nph-brow[data-n="${n}"]`)?.classList.contains('cust')).length;
+    const custom=b.picks.filter(n=>root.querySelector(`[data-panel="cycle"] .nph-brow[data-n="${n}"]`)?.classList.contains('cust')).length;
     const body=`<p class="nph-p"><b>سيتم تحديث ${b.reqs.length} طالب في عملية واحدة.</b></p><p class="nph-p">لكل طالب سيُجمّد إنجاز الحفظ وهدفه الحالي، ثم تُنشأ/تُحدّث مرحلة السرد حسب التواريخ والهدف والاتجاه المحدد.</p><p class="nph-p">الاتجاه الموحد الافتراضي: ${val('rcbR')===ROUTE_NAS?'من الناس إلى البقرة':'من البقرة إلى الناس'}.</p>${custom?`<p class="nph-p">هناك ${custom} تخصيصات فردية.</p>`:''}${b.invalid?`<p class="nph-err">${b.invalid} طالب لديهم تواريخ/هدف غير صالح ولن يتم الإرسال حتى تصحيحهم.</p>`:''}<p class="nph-ok"><b>لن يتغير هدف الحفظ الفردي لأي طالب.</b></p>`;
     NX.dialog(DID2,'اعتماد دورة الحفظ ← السرد',body,{cls:'nx-small-dlg',footer:`${cancelBtn('رجوع',DID2)}${NX.btn('اعتماد وتنفيذ',{kind:'filled',id:'nphBulkOk',disabled:!b.reqs.length||b.invalid>0,onclick:'rc27BulkSave()'})}`});
   };
@@ -617,6 +738,62 @@
     const ok=document.getElementById('nphBulkOk');if(ok){ok.disabled=true;ok.querySelector('span').textContent='جاري الاعتماد…'}
     try{await P().bulkCycles(b.reqs);closeDlg();toastMsg('تم اعتماد دورة الحفظ والسرد');rc27RefreshPhases()}
     catch(e){NX.closeDialog(DID2);showErr(e.message||String(e))}
+  })};
+  window.rc27BulkSardDaysPreview=function(){
+    const b=bulkDaysReqs('sard_days');
+    if(!b.picks.length)return showErr('لم يتم تحديد أي طالب');
+    if(!b.days.length)return showErr('اختر يوم سرد واحدًا على الأقل');
+    const custom=b.targets.filter(t=>t.isCustom).length;
+    const commonTxt=daysText(b.days);
+    const body=`<p class="nph-p"><b>سيتم تحديث أيام السرد لـ${b.targets.length} طالب لديهم مرحلة سرد نشطة.</b></p><p class="nph-p">هي نفس المراحل: لا تُنشأ مراحل جديدة، ولا يتغير الهدف أو التواريخ أو الإنجاز، ولا يتجمّد الحفظ.</p><p class="nph-p">الأيام الموحدة المحددة: ${h(commonTxt)}</p>${custom?`<p class="nph-p">هناك ${custom} تخصيصات فردية لأيام السرد.</p>`:''}${b.days.includes(6)?'<p class="nph-err">تنبيه: السبت إجازة ثابتة في الحلقة.</p>':''}`;
+    NX.dialog(DID2,'تعديل أيام السرد فقط',body,{cls:'nx-small-dlg',footer:`${cancelBtn('رجوع',DID2)}${NX.btn('اعتماد الأيام',{kind:'filled',id:'nphBulkOk',disabled:!b.targets.length||b.invalid>0,onclick:'rc27BulkSardDaysSave()'})}`});
+  };
+  window.rc27BulkSardDaysSave=function(){guard(async()=>{
+    const b=bulkDaysReqs('sard_days');if(!b.targets.length||b.invalid)return;
+    const btn=document.getElementById('nphBulkOk');if(btn){btn.disabled=true;btn.querySelector('span').textContent='جارٍ التحديث…'}
+    let ok=0,failed=0;const fails=[];
+    for(const {item,weekdays} of b.targets){
+      const ph=item.sard;if(!ph||ph.status!=='active'){failed++;continue}
+      const clean=PD().cleanDays(weekdays);if(!clean.length){failed++;continue}
+      try{
+        await P().savePhase({id:ph.id,planId:ph.plan_id,expectedRevision:ph.revision,phaseOrder:ph.phase_order,phaseType:ph.phase_type,title:ph.title,startDate:D10(ph.start_date),endDate:D10(ph.end_date),weekdays:clean,goalMode:ph.goal_mode,goalUnit:ph.goal_unit,targetPages:ph.target_pages??null,targetUnits:ph.target_units??null,distributionMode:ph.distribution_mode,startMode:ph.start_mode,rangeStartPage:ph.range_start_page??null,rangeEndPage:ph.range_end_page??null,rangeStartSurah:ph.range_start_surah??null,rangeStartAyah:ph.range_start_ayah??null,rangeEndSurah:ph.range_end_surah??null,rangeEndAyah:ph.range_end_ayah??null,allowSurplus:ph.allow_surplus!==false,status:ph.status,settings:{...(ph.settings||{})}});
+        ok++;
+      }catch(e){failed++;fails.push(`${sName(item.plan.student_id)}: ${e?.message||e}`)}
+    }
+    if(!ok&&failed){NX.closeDialog(DID2);showErr(`تعذر تعديل أيام السرد لـ${failed} طالب${fails.length?' — '+fails.slice(0,3).join('؛ '):''}`);return}
+    closeDlg();
+    toastMsg(failed===0?`تم تعديل أيام السرد لـ${ok} طالب.`:`تم تعديل ${ok} وتعذر تعديل ${failed} (قد تكون مرحلتهم تغيّرت من جهاز آخر).`);
+    rc27RefreshPhases();
+  })};
+  window.rc27BulkHifzDaysPreview=function(){
+    const b=bulkDaysReqs('hifz_days');
+    if(!b.picks.length)return showErr('لم يتم تحديد أي طالب');
+    if(!b.days.length)return showErr('اختر يوم حفظ واحدًا على الأقل');
+    const custom=b.targets.filter(t=>t.isCustom).length;
+    const commonTxt=daysText(b.days);
+    const body=`<p class="nph-p"><b>سيتم تحديث أيام الحفظ لـ${b.targets.length} طالب لديهم خطة حفظ فعّالة.</b></p><p class="nph-p">يتم تحديث جدول أيام الحفظ في الخطة الذكية فقط بدون إنشاء مراحل جديدة أو تعديل أي مرحلة سرد.</p><p class="nph-p">الأيام الموحدة المحددة: ${h(commonTxt)}</p>${custom?`<p class="nph-p">هناك ${custom} تخصيصات فردية لأيام الحفظ.</p>`:''}${b.days.includes(6)?'<p class="nph-err">تنبيه: السبت إجازة ثابتة في الحلقة.</p>':''}`;
+    NX.dialog(DID2,'تعديل أيام الحفظ فقط',body,{cls:'nx-small-dlg',footer:`${cancelBtn('رجوع',DID2)}${NX.btn('اعتماد الأيام',{kind:'filled',id:'nphBulkOk',disabled:!b.targets.length||b.invalid>0,onclick:'rc27BulkHifzDaysSave()'})}`});
+  };
+  window.rc27BulkHifzDaysSave=function(){guard(async()=>{
+    const b=bulkDaysReqs('hifz_days');if(!b.targets.length||b.invalid)return;
+    const btn=document.getElementById('nphBulkOk');if(btn){btn.disabled=true;btn.querySelector('span').textContent='جارٍ التحديث…'}
+    let ok=0,failed=0;const fails=[];const now=new Date().toISOString();
+    for(const {item,weekdays} of b.targets){
+      const plan=item.plan;if(!plan||plan.status!=='active'||plan.plan_type!=='hifz'){failed++;continue}
+      const clean=PD().cleanDays(weekdays);if(!clean.length){failed++;continue}
+      try{
+        const {data,error}=await db.from('smart_plans').update({schedule_weekdays:clean,updated_at:now}).eq('id',plan.id).select('id');
+        if(error)throw error;
+        if(!data||!data.length)throw new Error('لم يُعدَّل أي صف (صلاحيات)');
+        plan.schedule_weekdays=clean;plan.updated_at=now;
+        const sp=(state.smartPlans||[]).find(x=>x.id===plan.id);if(sp){sp.schedule_weekdays=clean;sp.updated_at=now}
+        ok++;
+      }catch(e){failed++;fails.push(`${sName(plan.student_id)}: ${e?.message||e}`)}
+    }
+    if(!ok&&failed){NX.closeDialog(DID2);showErr(`تعذر تعديل أيام الحفظ لـ${failed} طالب${fails.length?' — '+fails.slice(0,3).join('؛ '):''}`);return}
+    closeDlg();
+    toastMsg(failed===0?`تم تعديل أيام الحفظ لـ${ok} طالب.`:`تم تعديل ${ok} وتعذر تعديل ${failed}.`);
+    rc27RefreshPhases();
   })};
 
   // ================= templates =================
@@ -651,22 +828,41 @@
     toastMsg(`تم حفظ القالب ${({dates:'بالتاريخ',weeks:'بالأسابيع',manual:'يدوي'})[mode]}`);rc27PhaseTemplates(planId);
   })};
   window.rc27ApplyTpl=function(planId,tplId){guard(async()=>{const plan=S().plans.find(p=>p.id===planId),tpl=S().templates.find(t=>t.id===tplId);await P().applyTemplate(plan,tpl);closeDlg();toastMsg('تم تطبيق القالب');rc27RefreshPhases()})};
-  window.rc27StartMonth=function(){
-    NX.confirm('بدء دورة شهر جديد','بدء دورة الشهر الحالي: إنشاء/إصلاح خطط الشهر لكل الطلاب (الحفظ فردي والسرد 25 صفحة). متابعة؟','متابعة',()=>{
-      guard(async()=>{const r=await P().startMonth();toastMsg('تم بدء دورة الشهر');if(r&&typeof r==='object'){const n=Object.entries(r).filter(([,v])=>typeof v==='number').map(([k,v])=>`${k}: ${v}`).join(' · ');if(n)toastMsg(n)}rc27RefreshPhases()});
+  window.rc27StartMonth=function(opts){
+    const autoOpt=opts?.autoRebaseAfterRoll;
+    const autoRebase=autoOpt===true;
+    const run=()=>guard(async()=>{
+      const r=await P().startMonth();
+      toastMsg('تم بدء دورة الشهر');
+      if(r&&typeof r==='object'){const n=Object.entries(r).filter(([,v])=>typeof v==='number').map(([k,v])=>`${k}: ${v}`).join(' · ');if(n)toastMsg(n)}
+      await rc27RefreshPhases();
+      if(autoOpt!==false&&typeof window.rc27RebaseOpen==='function'){
+        let openRebase=autoRebase;
+        if(!openRebase&&typeof window.rc27RebasePreviews==='function'){
+          try{
+            const sc=typeof rc27Scope==='function'?rc27Scope():{};
+            const prevs=await window.rc27RebasePreviews(sc?.selectedId||null);
+            openRebase=Array.isArray(prevs)&&prevs.some(p=>p&&p.patch);
+          }catch(_e){}
+        }
+        if(openRebase)await window.rc27RebaseOpen({autoPreselect:true});
+      }
     });
+    if(opts?.skipConfirm)return run();
+    NX.confirm('بدء دورة شهر جديد',autoRebase?'بدء دورة الشهر الحالي ثم فتح معاينة ضبط نطاق الانطلاق من آخر حفظ قبل التطبيق. متابعة؟':'بدء دورة الشهر الحالي: إنشاء/إصلاح خطط الشهر لكل الطلاب (الحفظ فردي والسرد 25 صفحة). متابعة؟','متابعة',run);
   };
 
   // ================= plan range rebase (PlanRangeRebaseDialog) =================
   const rebaseRoot=()=>document.querySelector(`#${DID} .nph-form[data-kind="rebase"]`);
   function rebaseCount(root){const n=root.querySelectorAll('.nph-rb-pick:checked').length,b=document.getElementById('nphRbGo');if(b){b.disabled=!n;const s=b.querySelector('span');if(s)s.textContent=`تطبيق (${n})`}}
   const RB_TITLE='إعادة ضبط نطاق الشهر';
-  window.rc27RebaseOpen=async function(){
+  window.rc27RebaseOpen=async function(opts){
+    const autoPreselect=!!opts?.autoPreselect;
     dlg(RB_TITLE,NX.skeleton(2),{footer:cancelBtn('إلغاء')});
     try{
       const sc=typeof rc27Scope==='function'?rc27Scope():{},prevs=await window.rc27RebasePreviews(sc?.selectedId||null);window.__rc27Rebase=prevs;
       const st={STALE_END:'تجاوز نهاية نطاقه القديم',ROUTE_COMPLETE:'أتمّ مسار الحفظ',START_MISMATCH:'بداية النطاق لا تطابق آخر حفظ',NO_ANCHOR:'بداية النطاق لا تطابق آخر حفظ'};
-      const rows=prevs.map((p,i)=>`<label class="nx-card nph-rb ${p.patch?'':'dis'}"><input type="checkbox" class="nph-check nph-rb-pick" data-i="${i}" ${p.patch&&p.status==='STALE_END'?'checked':''} ${p.patch?'':'disabled'}><div class="nph-grow"><b>${h(p.studentName)}</b>${NX.pill(st[p.status]||st.START_MISMATCH,p.status==='ROUTE_COMPLETE'?'success':'info')}<small>آخر حفظ: ${h(p.latestLabel)}</small><small>الحالي: ${h(p.oldLabel)}</small><small class="${p.patch?'nph-ok':''}">${p.patch?`الجديد: ${h(p.newLabel)}`:p.status==='ROUTE_COMPLETE'?'وصل نهاية مسار الحفظ فلا نطاق جديد للحفظ. أنشئ له خطة مراجعة أو تثبيت أو غيّر مساره.':'لا يمكن الحساب: لا يوجد حفظ سابق'}</small></div></label>`).join('');
+      const rows=prevs.map((p,i)=>`<label class="nx-card nph-rb ${p.patch?'':'dis'}"><input type="checkbox" class="nph-check nph-rb-pick" data-i="${i}" ${p.patch&&(autoPreselect||p.status==='STALE_END')?'checked':''} ${p.patch?'':'disabled'}><div class="nph-grow"><b>${h(p.studentName)}</b>${NX.pill(st[p.status]||st.START_MISMATCH,p.status==='ROUTE_COMPLETE'?'success':'info')}<small>آخر حفظ: ${h(p.latestLabel)}</small><small>الحالي: ${h(p.oldLabel)}</small><small class="${p.patch?'nph-ok':''}">${p.patch?`الجديد: ${h(p.newLabel)}`:p.status==='ROUTE_COMPLETE'?'وصل نهاية مسار الحفظ فلا نطاق جديد للحفظ. أنشئ له خطة مراجعة أو تثبيت أو غيّر مساره.':'لا يمكن الحساب: لا يوجد حفظ سابق'}</small></div></label>`).join('');
       const can=prevs.some(p=>p.patch);
       dlg(RB_TITLE,`<div class="nph-form" data-kind="rebase" oninput="nxPhChanged(this)" onchange="nxPhChanged(this)"><p class="nph-sub">تظهر هنا الخطط التي نطاقها القديم لا يطابق موضع الطالب الفعلي. يُعاد حساب النطاق من آخر حفظ قبل الشهر مع إبقاء هدف الصفحات. لا يتغير شيء قبل «تطبيق».</p>${prevs.length?`<div class="nph-rbs">${rows}</div>`:NX.empty('كل الخطط سليمة، لا حاجة لإعادة الضبط.',{icon:'CheckCircle'})}<div class="nx-notice nx-s-danger" id="nphErr" hidden></div></div>`,{footer:`${cancelBtn('إلغاء')}${can?NX.btn('تطبيق (0)',{kind:'filled',id:'nphRbGo',onclick:'rc27RebaseApply()'}):''}`});
       const r=rebaseRoot();if(r)rebaseCount(r);

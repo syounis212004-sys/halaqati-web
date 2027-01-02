@@ -63,20 +63,237 @@ export function readySardJuzs(recitations, approvedJuzs = []) {
   return ready;
 }
 
-export function buildSardJuzApprovalPayload({ studentId, halaqaId = null, juz, approvedOn, note = null, approvedBy = null } = {}) {
+export const SARD_READINESS_PAGE_SIZE = 1000;
+export const SARD_READINESS_MAX_ROWS = 20000;
+export const SARD_READINESS_ERROR_AR = 'تعذر التحقق من جاهزية السرد حالياً';
+export const SARD_OUTBOX_PREFIX = 'halaqati_sard_approvals_outbox_v1:';
+
+export function buildSardJuzApprovalPayload({ studentId, halaqaId = null, juz, approvedOn, note = null, approvedBy = null, updatedAt = null } = {}) {
   const sid = String(studentId ?? '').trim();
   const j = Math.trunc(Number(juz));
   if (!sid) throw new Error('معرّف الطالب مطلوب');
   if (!Number.isInteger(j) || j < 1 || j > 30) throw new Error('رقم الجزء يجب أن يكون بين 1 و30');
   const cleanDate = isStrictIsoDate(approvedOn) ? approvedOn : new Date().toISOString().slice(0, 10);
   const cleanNote = String(note ?? '').trim() || null;
-  return {
+  const payload = {
     student_id: sid,
     halaqa_id: String(halaqaId ?? '').trim() || null,
     juz: j,
     approved_on: cleanDate,
     note: cleanNote,
     approved_by: String(approvedBy ?? '').trim() || null,
+  };
+  const cleanUpdatedAt = String(updatedAt ?? '').trim();
+  if (cleanUpdatedAt) payload.updated_at = cleanUpdatedAt;
+  return payload;
+}
+
+export async function fetchAllSardRecitations(fetchPage, {
+  pageSize = SARD_READINESS_PAGE_SIZE,
+  maxRows = SARD_READINESS_MAX_ROWS,
+} = {}) {
+  const safePageSize = Math.max(1, Math.trunc(Number(pageSize) || SARD_READINESS_PAGE_SIZE));
+  const safeMaxRows = Math.max(safePageSize, Math.trunc(Number(maxRows) || SARD_READINESS_MAX_ROWS));
+  const rows = [];
+  let offset = 0;
+  let truncated = false;
+
+  while (offset < safeMaxRows) {
+    const end = offset + safePageSize - 1;
+    let res;
+    try {
+      res = await fetchPage(offset, end);
+    } catch (cause) {
+      return { ok: false, rows: [], truncated: false, error: SARD_READINESS_ERROR_AR, cause };
+    }
+    if (!res || res.error) {
+      return { ok: false, rows: [], truncated: false, error: SARD_READINESS_ERROR_AR, cause: res?.error || null };
+    }
+    const batch = Array.isArray(res.data) ? res.data : [];
+    rows.push(...batch);
+    if (batch.length < safePageSize) {
+      return { ok: true, rows, truncated: false, error: '' };
+    }
+    offset += batch.length;
+    if (offset >= safeMaxRows) {
+      truncated = true;
+      break;
+    }
+  }
+  return { ok: true, rows, truncated, error: '' };
+}
+
+export function sardOutboxKey(ownerUid) {
+  const uid = String(ownerUid ?? '').trim();
+  return uid ? `${SARD_OUTBOX_PREFIX}${uid}` : '';
+}
+
+export function isSardNetworkError(err) {
+  if (!err) return false;
+  const status = Number(err.status ?? err.statusCode ?? err.code);
+  if (status === 401 || status === 403 || status === 400 || status === 404 || status === 409 || status === 422) {
+    return false;
+  }
+  const code = String(err.code ?? '').toUpperCase();
+  if (code === '42501' || code === 'PGRST301' || code === 'PGRST204' || code.startsWith('22') || code.startsWith('23')) {
+    return false;
+  }
+  const msg = String(err.message || err.details || err || '').toLowerCase();
+  if (/row-level security|permission denied|forbidden|unauthorized|not allowed|subscription|اشتراك|صلاحية|jwt/.test(msg)) {
+    return false;
+  }
+  if (/failed to fetch|network|offline|timeout|timed out|load failed|fetch failed|enotfound|econnreset|etimedout|انقطع|اتصال/.test(msg)) {
+    return true;
+  }
+  return Boolean(err.name === 'TypeError' && /fetch/i.test(msg));
+}
+
+export function readSardOutbox(storage, ownerUid) {
+  const key = sardOutboxKey(ownerUid);
+  if (!key || !storage?.getItem) return [];
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) =>
+      item && typeof item === 'object' &&
+      String(item.student_id || '').trim() &&
+      Number.isInteger(Number(item.juz)) && Number(item.juz) >= 1 && Number(item.juz) <= 30 &&
+      (item.action === 'approve' || item.action === 'revoke' || item.action === 'unapprove')
+    );
+  } catch (_e) {
+    return [];
+  }
+}
+
+export function writeSardOutbox(storage, ownerUid, items) {
+  const key = sardOutboxKey(ownerUid);
+  if (!key || !storage?.setItem) return false;
+  try {
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length && storage.removeItem) {
+      storage.removeItem(key);
+      return true;
+    }
+    storage.setItem(key, JSON.stringify(list));
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
+export function enqueueSardOutboxItem(storage, ownerUid, entry) {
+  const key = sardOutboxKey(ownerUid);
+  if (!key) throw new Error('معرّف المستخدم مطلوب لحفظ طلب المزامنة');
+  const sid = String(entry?.student_id ?? '').trim();
+  const j = Math.trunc(Number(entry?.juz));
+  const action = entry?.action === 'revoke' || entry?.action === 'unapprove' ? entry.action : 'approve';
+  if (!sid) throw new Error('معرّف الطالب مطلوب');
+  if (!Number.isInteger(j) || j < 1 || j > 30) throw new Error('رقم الجزء يجب أن يكون بين 1 و30');
+
+  const nowIso = new Date().toISOString();
+  const item = {
+    id: String(entry?.id || `${sid}:${j}:${Date.now()}`),
+    student_id: sid,
+    halaqa_id: String(entry?.halaqa_id ?? '').trim() || null,
+    juz: j,
+    action,
+    approved_on: action === 'approve'
+      ? (isStrictIsoDate(entry?.approved_on) ? entry.approved_on : nowIso.slice(0, 10))
+      : null,
+    note: action === 'approve' ? (String(entry?.note ?? '').trim() || null) : null,
+    approved_by: String(entry?.approved_by ?? ownerUid).trim() || null,
+    queued_at: String(entry?.queued_at || nowIso),
+    status: 'pending',
+    last_error: null,
+  };
+
+  const existing = readSardOutbox(storage, ownerUid).filter(
+    (x) => !(String(x.student_id) === sid && Math.trunc(Number(x.juz)) === j)
+  );
+  existing.push(item);
+  writeSardOutbox(storage, ownerUid, existing);
+  return { item, queue: existing };
+}
+
+export function removeSardOutboxItem(storage, ownerUid, studentId, juz) {
+  const sid = String(studentId ?? '').trim();
+  const j = Math.trunc(Number(juz));
+  const existing = readSardOutbox(storage, ownerUid);
+  const next = existing.filter((x) => !(String(x.student_id) === sid && Math.trunc(Number(x.juz)) === j));
+  if (next.length !== existing.length) writeSardOutbox(storage, ownerUid, next);
+  return next;
+}
+
+export async function flushSardOutbox({
+  storage,
+  ownerUid,
+  getCurrentUid,
+  execItem,
+  formatError = (e) => String(e?.message || e || 'تعذرت المزامنة'),
+} = {}) {
+  const owner = String(ownerUid ?? '').trim();
+  const current = typeof getCurrentUid === 'function' ? String(getCurrentUid() ?? '').trim() : owner;
+  if (!owner || !current || current !== owner) {
+    return {
+      ok: false,
+      aborted: true,
+      reason: 'owner_mismatch',
+      synced: 0,
+      failed: 0,
+      pending: 0,
+      items: [],
+    };
+  }
+  const queue = readSardOutbox(storage, owner);
+  if (!queue.length) {
+    return { ok: true, aborted: false, synced: 0, failed: 0, pending: 0, items: [] };
+  }
+  const remaining = [];
+  let synced = 0;
+  let failed = 0;
+
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    const liveUid = typeof getCurrentUid === 'function' ? String(getCurrentUid() ?? '').trim() : owner;
+    if (!liveUid || liveUid !== owner) {
+      for (let k = i; k < queue.length; k++) remaining.push(queue[k]);
+      writeSardOutbox(storage, owner, remaining);
+      return {
+        ok: false,
+        aborted: true,
+        reason: 'owner_mismatch',
+        synced,
+        failed,
+        pending: remaining.length,
+        items: remaining,
+      };
+    }
+    try {
+      const res = await execItem(item);
+      if (res?.error) throw res.error;
+      synced += 1;
+    } catch (err) {
+      const network = isSardNetworkError(err);
+      failed += 1;
+      remaining.push({
+        ...item,
+        status: network ? 'pending' : 'error',
+        last_error: formatError(err),
+        failed_at: new Date().toISOString(),
+      });
+    }
+  }
+
+  writeSardOutbox(storage, owner, remaining);
+  return {
+    ok: failed === 0,
+    aborted: false,
+    synced,
+    failed,
+    pending: remaining.length,
+    items: remaining,
   };
 }
 
@@ -206,6 +423,20 @@ export function isPastOrTodayIsoDate(iso, todayIso) {
   return isStrictIsoDate(clean) && isStrictIsoDate(ref) && clean <= ref;
 }
 
+export const CAS_CONFLICT_ERROR_AR = 'تم تعديل بيانات الطالب من جهاز آخر — يرجى إعادة التحميل والمحاولة مجدداً';
+
+export function evaluateCasUpdateResult(result) {
+  if (!result) return { ok: false, conflict: false, error: 'تعذر التحقق من نتيجة الحفظ' };
+  if (result.error) {
+    return { ok: false, conflict: false, error: String(result.error.message || result.error) };
+  }
+  const rows = Array.isArray(result.data) ? result.data : (result.data ? [result.data] : []);
+  if (rows.length === 0) {
+    return { ok: false, conflict: true, error: CAS_CONFLICT_ERROR_AR };
+  }
+  return { ok: true, conflict: false, row: rows[0] };
+}
+
 /* ---------------------------------------------------------------------
    5) Khatm Approval (rc_stability_approve_khatm)
    --------------------------------------------------------------------- */
@@ -213,6 +444,29 @@ export const KHATM_ROUTES = Object.freeze([
   Object.freeze({ value: 'forward_surahs_forward_ayahs', label: 'من الفاتحة إلى الناس' }),
   Object.freeze({ value: 'reverse_surahs_forward_ayahs', label: 'من الناس إلى الفاتحة' }),
 ]);
+
+export function createEmptyKhatmDraft(student = null, requestId = '') {
+  return {
+    student: student || null,
+    requestId: String(requestId || ''),
+    expectedTrack: student?.track_code || 'general_hifz',
+    enabled: true,
+    deferAllowed: false,
+    defer: false,
+    surah: '1',
+    ayah: '1',
+    targetPages: '20',
+    route: 'forward_surahs_forward_ayahs',
+    continuous: true,
+    weekdays: [0, 1, 2, 3, 4],
+    reason: '',
+    confirmed: false,
+    saving: false,
+    busy: false,
+    err: '',
+    error: '',
+  };
+}
 
 export function maxAyahForSurah(surah) {
   const s = Math.trunc(Number(surah));

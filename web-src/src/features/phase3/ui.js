@@ -23,9 +23,34 @@
     if (b <= 0) return '0 ك.ب';
     return `${Math.max(1, Math.ceil(b / 1024))} ك.ب`;
   };
-  const copyText = async (txt) => {
-    try { await navigator.clipboard.writeText(txt); say('تم النسخ'); }
-    catch (_e) { say('تعذر النسخ التلقائي'); }
+  const copyText = async (txt, okMsg = 'تم النسخ') => {
+    const value = String(txt ?? '');
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        say(okMsg);
+        return true;
+      }
+    } catch (_e) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.select();
+      const copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+      ta.remove();
+      if (copied) {
+        say(okMsg);
+        return true;
+      }
+    } catch (_e) {}
+    say(`تعذر النسخ التلقائي — القيمة: ${value}`);
+    return false;
   };
 
   /* -------------------------------------------------------------------
@@ -223,8 +248,22 @@
       { key: 'harakah', label: 'حركة', cls: 'is-tw-harakah' },
     ];
     const hasDk = Boolean(S.dkInk && S.dkInk.parts && S.dkInk.parts.length);
+    const total = lensGlyphCount(S);
+    const inkColor = lensInkColor(S);
+    const glyphCpAt = (idx) => {
+      if (idx < 0 || idx >= total) return null;
+      return hasDk ? S.dkInk.parts[idx]?.cp : S.glyphs[idx]?.codePoint;
+    };
+    const activeCp = glyphCpAt(S.selected);
+    const activeFocusLabel = S.selected >= 0 && activeCp != null
+      ? (P3.formatTilawahGlyphFocusLabel ? P3.formatTilawahGlyphFocusLabel(S.selected, activeCp) : '')
+      : '';
+    const suggestedCat = S.selected >= 0 && activeCp != null
+      ? (P3.suggestWordMarkKind(activeCp) === 'harakah' ? 'harakah' : 'letter')
+      : null;
+
     const wordBox = hasDk
-      ? `<canvas class="p3-lens-dk-cv is-compact" aria-label="معاينة الكلمة المكبّرة"></canvas>`
+      ? `<canvas class="p3-lens-dk-cv is-compact" style="cursor:pointer" aria-label="معاينة الكلمة المكبّرة — اضغط لتحديد موضع الحرف أو الحركة"></canvas>`
       : S.resolvedWord
         ? `<div class="p3-lens-word-hero is-compact" lang="ar">${h(S.resolvedWord)}</div>`
         : '';
@@ -236,10 +275,15 @@
         <button type="button" class="p3-lens-x" data-cancel="1" aria-label="إغلاق">×</button>
       </div>
       <div class="p3-lens-body">
-        ${wordBox ? `<div class="p3-lens-stage is-compact">${wordBox}</div>` : ''}
-        <p class="p3-lens-hint">سجّل خطأ إضافيًا هنا فقط إذا تكرر فعليًا أثناء القراءة.</p>
+        ${wordBox ? `<div class="p3-lens-stage is-compact">${wordBox}${activeFocusLabel ? `<span class="p3-lens-active-chip" data-tw-focus-chip="1" style="--p3-ink:${inkColor}">${h(activeFocusLabel)}</span>` : `<span class="p3-lens-active-chip" data-tw-focus-chip="1" style="--p3-ink:${inkColor}" hidden></span>`}</div>` : ''}
+        ${total > 0 ? `<div class="p3-lens-nav">
+          <button type="button" data-tw-nav="-1">الرمز السابق</button>
+          <span class="p3-lens-counter" data-tw-counter="1">${P3.formatGlyphCounter(S.selected, total)}</span>
+          <button type="button" data-tw-nav="1">الرمز التالي</button>
+        </div>` : ''}
+        <p class="p3-lens-hint">${activeFocusLabel ? `الموضع المحدد: ${h(activeFocusLabel)} — اختر نوع العلامة لتسجيله.` : 'اضغط على حرف أو حركة لتحديد الموضع، أو سجّل خطأ إضافيًا هنا إذا تكرر أثناء القراءة.'}</p>
         <div class="p3-tw-add-row">
-          ${cats.map((c) => `<button type="button" class="p3-tw-add-btn ${c.cls}" data-tw-add="${c.key}">+ ${c.label}</button>`).join('')}
+          ${cats.map((c) => `<button type="button" class="p3-tw-add-btn ${c.cls}" data-tw-add="${c.key}" aria-pressed="${suggestedCat === c.key}">+ ${c.label}</button>`).join('')}
         </div>
         <button type="button" class="p3-tw-details-toggle" data-tw-details="1">${S.twDetails ? 'إخفاء التفاصيل' : 'إضافة تصنيف أو ملاحظة'}</button>
         ${S.twDetails ? `<div class="p3-tw-details">
@@ -270,7 +314,62 @@
 
     dlg.innerHTML = html;
     if (!dlg.open && typeof dlg.showModal === 'function') dlg.showModal();
-    if (hasDk) mountDkCanvas(dlg.querySelector('.p3-lens-dk-cv'), S, null);
+
+    let dkRedraw = null;
+    const syncTwSelectionUi = () => {
+      const cp = glyphCpAt(S.selected);
+      const lbl = S.selected >= 0 && cp != null && P3.formatTilawahGlyphFocusLabel
+        ? P3.formatTilawahGlyphFocusLabel(S.selected, cp)
+        : '';
+      const sug = S.selected >= 0 && cp != null
+        ? (P3.suggestWordMarkKind(cp) === 'harakah' ? 'harakah' : 'letter')
+        : null;
+      const counterEl = dlg.querySelector('[data-tw-counter]');
+      if (counterEl) counterEl.textContent = P3.formatGlyphCounter(S.selected, total);
+      const chipEl = dlg.querySelector('[data-tw-focus-chip]');
+      if (chipEl) {
+        chipEl.textContent = lbl;
+        chipEl.hidden = !lbl;
+      }
+      const hintEl = dlg.querySelector('.p3-lens-hint');
+      if (hintEl) {
+        hintEl.textContent = lbl
+          ? `الموضع المحدد: ${lbl} — اختر نوع العلامة لتسجيله.`
+          : 'اضغط على حرف أو حركة لتحديد الموضع، أو سجّل خطأ إضافيًا هنا إذا تكرر أثناء القراءة.';
+      }
+      dlg.querySelectorAll('[data-tw-add]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(sug === btn.dataset.twAdd));
+      });
+      if (typeof dkRedraw === 'function') dkRedraw(S.selected);
+    };
+
+    const applyTwGlyphSelect = (idx, cp, redraw) => {
+      if (typeof redraw === 'function') dkRedraw = redraw;
+      S.selected = idx;
+      if (idx >= 0 && cp != null) {
+        S.kind = P3.suggestWordMarkKind(cp);
+        S.focus = { index: idx, cp };
+      } else {
+        S.kind = null;
+        S.focus = null;
+      }
+      syncTwSelectionUi();
+    };
+
+    if (hasDk) {
+      dkRedraw = mountDkCanvas(dlg.querySelector('.p3-lens-dk-cv'), S, applyTwGlyphSelect);
+    }
+
+    dlg.querySelectorAll('[data-tw-nav]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (!total) return;
+        const dir = Number(b.dataset.twNav);
+        const nextIdx = dir < 0
+          ? (S.selected <= 0 ? total - 1 : S.selected - 1)
+          : (S.selected >= total - 1 ? 0 : S.selected + 1);
+        applyTwGlyphSelect(nextIdx, glyphCpAt(nextIdx), dkRedraw);
+      });
+    });
 
     dlg.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', () => closeWordLens(true)));
     dlg.querySelector('[data-tw-details]')?.addEventListener('click', () => { S.twDetails = !S.twDetails; renderWordLens(); });
@@ -282,10 +381,21 @@
     dlg.querySelectorAll('[data-tw-add]').forEach((b) => {
       b.addEventListener('click', () => {
         const cat = b.dataset.twAdd;
+        const cp = glyphCpAt(S.selected);
+        const focus = S.selected >= 0 && cp != null
+          ? { index: S.selected, cp }
+          : (S.focus || null);
+        const focusLabel = focus && P3.formatTilawahGlyphFocusLabel
+          ? P3.formatTilawahGlyphFocusLabel(focus.index, focus.cp)
+          : '';
+        const subtypeVal = String(S.twSubtype || '').trim() || (cat !== 'word' ? focusLabel : '');
         const ok = ctx.tilawahOps?.add
-          ? ctx.tilawahOps.add(cat, { note: S.note, subtype: S.twSubtype })
+          ? ctx.tilawahOps.add(cat, { note: S.note, subtype: subtypeVal, focus })
           : (typeof ctx.applyTilawah === 'function' ? ctx.applyTilawah(cat, false) : false);
-        if (ok) { say('تم تسجيل علامة التلاوة'); renderWordLens(); }
+        if (ok) {
+          say(focusLabel && cat !== 'word' ? `تم تسجيل علامة التلاوة (${focusLabel})` : 'تم تسجيل علامة التلاوة');
+          renderWordLens();
+        }
       });
     });
     dlg.querySelectorAll('[data-tw-correct]').forEach((b) => {
@@ -476,6 +586,9 @@
       wordError: '',
       glyphs,
       selected: initSelected,
+      focus: initSelected >= 0
+        ? { index: initSelected, cp: (hasDk ? ctx.dkInk.parts[initSelected]?.cp : glyphs[initSelected]?.codePoint) || 0 }
+        : null,
       kind: null, // Android exact behavior: Apply button stays disabled until user selects a chip or glyph!
       twDetails: false,
       twSubtype: '',
@@ -503,6 +616,7 @@
     loadedUid: '',
     lastFetchedAt: 0,
     loading: false,
+    adminLoading: false,
     submitting: false,
     compressing: false,
     verifyingId: '',
@@ -510,7 +624,11 @@
     tab: 'overview',
     adminTab: 'pending',
     pending: [],
+    pendingCursor: null,
+    pendingLoadingMore: false,
     exemptions: [],
+    exemptionsCursor: null,
+    exemptionsLoadingMore: false,
     exFilterScope: '',
     exFilterText: '',
     exScope: 'halaqa',
@@ -535,6 +653,35 @@
   let rejectModal = null;
   let grantExModal = null;
   let subDlgBound = false;
+  let openSeq = 0;
+  let adminSeq = 0;
+  let historySeq = 0;
+  let badgeSeq = 0;
+  let exSearchSeq = 0;
+
+  const isSubDlgOpen = () => {
+    const dlg = document.getElementById('p3SubDlg');
+    return Boolean(dlg && dlg.open);
+  };
+  const guardOk = (requestUid, requestSeq, currentSeq, requireOpen = true) => (
+    P3.isCurrentRequestGuard
+      ? P3.isCurrentRequestGuard({ requestUid, currentUid: uid(), requestSeq, currentSeq, dialogOpen: requireOpen ? isSubDlgOpen() : true })
+      : (Boolean(requestUid) && uid() === requestUid && requestSeq === currentSeq && (!requireOpen || isSubDlgOpen()))
+  );
+  const bumpSubSeqs = () => { openSeq++; adminSeq++; historySeq++; exSearchSeq++; };
+  const closeAdminModals = () => {
+    approveModal = null;
+    rejectModal = null;
+    grantExModal = null;
+    try { NX.closeDialog?.('p3ApproveDlg'); } catch (_e) {}
+    try { NX.closeDialog?.('p3RejectDlg'); } catch (_e) {}
+    try { NX.closeDialog?.('p3GrantExDlg'); } catch (_e) {}
+  };
+  const formatPriceCopyValue = (q) => {
+    if (!q) return '';
+    const minor = Math.max(0, Math.trunc(Number(q.amount_minor) || 0));
+    return minor % 100 === 0 ? String(minor / 100) : (minor / 100).toFixed(2);
+  };
 
   const isObserverAccount = () => state.profile?.role === 'observer' || SUB.status?.role === 'observer';
   const isPayBlockedState = (raw) => raw === 'account_restricted' || raw === 'exempt';
@@ -605,18 +752,27 @@
 
   function resetSubState() {
     revokeReceiptPreview();
+    closeAdminModals();
     SUB.status = null;
     SUB.config = null;
     SUB.history = [];
     SUB.historyCursor = null;
     SUB.historyLoadingMore = false;
     SUB.pending = [];
+    SUB.pendingCursor = null;
+    SUB.pendingLoadingMore = false;
     SUB.exemptions = [];
+    SUB.exemptionsCursor = null;
+    SUB.exemptionsLoadingMore = false;
     SUB.exTargets = [];
     SUB.adminMethods = [];
+    SUB.supportWa = '';
     SUB.isOwner = false;
     SUB.loadedUid = '';
     SUB.lastFetchedAt = 0;
+    SUB.loading = false;
+    SUB.adminLoading = false;
+    SUB.verifyingId = '';
     SUB.err = '';
     SUB.form = {
       months: 1,
@@ -627,6 +783,31 @@
       receiptPath: null,
       idempotencyKey: makeUuid(),
     };
+  }
+
+  function ensureAccountIsolated(curUid = uid()) {
+    const hasOwnerOrUserData = Boolean(
+      SUB.loadedUid || SUB.status || SUB.isOwner
+      || SUB.pending.length || SUB.exemptions.length || SUB.adminMethods.length
+      || SUB.history.length,
+    );
+    if (!curUid) {
+      if (hasOwnerOrUserData) {
+        bumpSubSeqs();
+        badgeSeq++;
+        resetSubState();
+        updateHeaderBadge();
+      }
+      return false;
+    }
+    if (SUB.loadedUid && SUB.loadedUid !== curUid) {
+      bumpSubSeqs();
+      badgeSeq++;
+      resetSubState();
+      updateHeaderBadge();
+      return true;
+    }
+    return false;
   }
 
   async function extractEdgeFnError(res) {
@@ -800,16 +981,22 @@
   }
 
   async function verifyPendingReceipt(requestId) {
-    if (!requestId || SUB.verifyingId) return;
+    const ownerUid = uid();
+    if (!ownerUid || !requestId || SUB.verifyingId) return;
+    const seq = openSeq;
     SUB.verifyingId = requestId;
     SUB.err = '';
     paintSubscriptionDlg();
     try {
       const data = await invokeReceiptFn({ action: 'verify', request_id: requestId });
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       const dup = Number(data?.duplicate_count) || 0;
       say(dup > 0 ? `تم فحص الإيصال — تحذير: مكرر (${dup})!` : `تم التحقق من الإيصال بنجاح (${fmtKb(data?.size_bytes || 0)})`);
+      SUB.verifyingId = '';
       await loadAdminData();
+      return;
     } catch (e) {
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       SUB.err = friendlyErr(e);
     }
     SUB.verifyingId = '';
@@ -820,7 +1007,11 @@
     const bar = document.querySelector('#app header.topbar');
     if (!bar) return;
     let btn = document.getElementById('p3SubBadge');
-    if (!uid() || isObserverAccount() || !SUB.status) {
+    const curUid = uid();
+    if (SUB.loadedUid && SUB.loadedUid !== curUid) {
+      resetSubState();
+    }
+    if (!curUid || isObserverAccount() || !SUB.status) {
       if (btn) btn.remove();
       return;
     }
@@ -841,32 +1032,25 @@
 
   async function refreshBadgeStatus(force = false) {
     const curUid = uid();
-    if (!curUid) {
-      if (SUB.loadedUid || SUB.status) {
-        resetSubState();
-        updateHeaderBadge();
-      }
-      return;
-    }
-    if (SUB.loadedUid && SUB.loadedUid !== curUid) {
-      resetSubState();
-      updateHeaderBadge();
-    }
-    if (!online()) return;
+    ensureAccountIsolated(curUid);
+    if (!curUid || !online()) return;
     const isFresh = SUB.loadedUid === curUid && SUB.status && (Date.now() - SUB.lastFetchedAt < SUB_STALE_MS);
     if (!force && isFresh) {
       updateHeaderBadge();
       return;
     }
+    const seq = ++badgeSeq;
+    const ownerUid = curUid;
     try {
       const [stR, ownR] = await Promise.all([
         db.rpc('sub_v2_status'),
         db.rpc('sub_v2_is_owner'),
       ]);
-      if (!stR.error && stR.data && uid() === curUid) {
+      if (!guardOk(ownerUid, seq, badgeSeq, false)) return;
+      if (!stR.error && stR.data) {
         SUB.status = stR.data;
-        SUB.isOwner = ownR?.data === true;
-        SUB.loadedUid = curUid;
+        SUB.isOwner = !ownR.error && ownR?.data === true;
+        SUB.loadedUid = ownerUid;
         SUB.lastFetchedAt = Date.now();
         updateHeaderBadge();
       }
@@ -879,27 +1063,43 @@
     if (!dlg) return;
     subDlgBound = true;
     dlg.addEventListener('close', () => {
+      bumpSubSeqs();
+      SUB.loading = false;
+      SUB.adminLoading = false;
+      SUB.historyLoadingMore = false;
+      SUB.pendingLoadingMore = false;
+      SUB.exemptionsLoadingMore = false;
       revokeReceiptPreview();
       refreshBadgeStatus(true);
     });
   }
 
   async function openSubscriptionDialog(initialTab = null) {
-    const curUid = uid();
-    if (curUid && SUB.loadedUid !== curUid) {
+    const ownerUid = uid();
+    if (ownerUid && SUB.loadedUid !== ownerUid) {
+      bumpSubSeqs();
       resetSubState();
-      restoreIntentForUser(curUid);
-    } else if (curUid && !SUB.receiptMeta && !SUB.form.referenceCode && !SUB.form.note) {
-      restoreIntentForUser(curUid);
+      updateHeaderBadge();
+      restoreIntentForUser(ownerUid);
+    } else if (!ownerUid) {
+      bumpSubSeqs();
+      resetSubState();
+      updateHeaderBadge();
+    } else if (!SUB.receiptMeta && !SUB.form.referenceCode && !SUB.form.note) {
+      restoreIntentForUser(ownerUid);
     }
 
+    const seq = ++openSeq;
+    adminSeq++; // cancel any prior admin fetch
     SUB.tab = initialTab || (SUB.isOwner ? 'admin' : 'overview');
     SUB.err = '';
     SUB.loading = true;
     paintSubscriptionDlg();
-    if (!online()) {
+    if (!ownerUid || !online()) {
       SUB.loading = false;
-      SUB.err = 'العمليات المالية للاشتراك تتطلب اتصالًا بالإنترنت.';
+      SUB.err = !ownerUid
+        ? 'سجّل الدخول أولًا لعرض تفاصيل الاشتراك.'
+        : 'العمليات المالية للاشتراك تتطلب اتصالًا بالإنترنت.';
       return paintSubscriptionDlg();
     }
     try {
@@ -909,14 +1109,16 @@
         db.rpc('sub_v2_history', { p_limit: 20, p_cursor_created_at: null, p_cursor_id: null }),
         db.rpc('sub_v2_is_owner'),
       ]);
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       if (stR.error) throw stR.error;
       SUB.status = stR.data || null;
-      SUB.loadedUid = uid();
+      SUB.loadedUid = ownerUid;
       SUB.lastFetchedAt = Date.now();
       SUB.config = !cfgR.error && cfgR.data ? cfgR.data : { payment_methods: [], support_whatsapp: null };
-      SUB.history = !histR.error && histR.data?.items ? histR.data.items : Array.isArray(histR.data) ? histR.data : [];
+      const histItems = !histR.error && histR.data?.items ? histR.data.items : Array.isArray(histR.data) ? histR.data : [];
+      SUB.history = P3.mergePaginatedById ? P3.mergePaginatedById([], histItems) : histItems;
       SUB.historyCursor = !histR.error && histR.data?.next_cursor ? histR.data.next_cursor : null;
-      SUB.isOwner = ownR.data === true;
+      SUB.isOwner = !ownR.error && ownR.data === true;
       SUB.supportWa = SUB.config.support_whatsapp || '';
 
       const methods = SUB.config.payment_methods || [];
@@ -932,64 +1134,176 @@
         await loadAdminData();
         return;
       }
+      if (!SUB.isOwner && SUB.tab === 'admin') SUB.tab = 'overview';
     } catch (e) {
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       SUB.err = friendlyErr(e);
     }
+    if (!guardOk(ownerUid, seq, openSeq, true)) return;
     SUB.loading = false;
     paintSubscriptionDlg();
   }
 
   async function loadMoreHistory() {
-    if (SUB.historyLoadingMore || !SUB.historyCursor || !online()) return;
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || SUB.historyLoadingMore || !SUB.historyCursor || !online()) return;
+    const seq = ++historySeq;
+    const cursorSnapshot = { created_at: SUB.historyCursor.created_at, id: SUB.historyCursor.id };
     SUB.historyLoadingMore = true;
     SUB.err = '';
     paintSubscriptionDlg();
     try {
       const r = await db.rpc('sub_v2_history', {
         p_limit: 20,
-        p_cursor_created_at: SUB.historyCursor.created_at,
-        p_cursor_id: SUB.historyCursor.id,
+        p_cursor_created_at: cursorSnapshot.created_at,
+        p_cursor_id: cursorSnapshot.id,
       });
+      if (!guardOk(ownerUid, seq, historySeq, true)) return;
       if (r.error) throw r.error;
       const items = r.data?.items || (Array.isArray(r.data) ? r.data : []);
-      const seen = new Set(SUB.history.map((x) => x.id));
-      for (const it of items) {
-        if (!it?.id || !seen.has(it.id)) SUB.history.push(it);
-      }
+      SUB.history = P3.mergePaginatedById
+        ? P3.mergePaginatedById(SUB.history, items)
+        : [...SUB.history, ...items];
       SUB.historyCursor = r.data?.next_cursor || null;
     } catch (e) {
+      if (!guardOk(ownerUid, seq, historySeq, true)) return;
       SUB.err = friendlyErr(e);
     }
+    if (!guardOk(ownerUid, seq, historySeq, true)) return;
     SUB.historyLoadingMore = false;
     paintSubscriptionDlg();
   }
 
   async function loadAdminData() {
-    if (!SUB.isOwner || !online()) return;
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || !SUB.isOwner || !online()) return;
+    const seq = ++adminSeq;
+    const targetTab = SUB.adminTab;
+    const targetScope = SUB.exFilterScope || null;
+    SUB.adminLoading = true;
+    SUB.err = '';
+    paintSubscriptionDlg();
     try {
-      if (SUB.adminTab === 'pending') {
-        const r = await db.rpc('sub_v2_pending_requests', { p_limit: 30, p_cursor_created_at: null, p_cursor_id: null });
-        if (r.error) throw r.error;
-        SUB.pending = r.data?.items || (Array.isArray(r.data) ? r.data : []);
-      } else if (SUB.adminTab === 'exemptions') {
-        const r = await db.rpc('sub_v2_list_exemptions', {
-          p_scope: SUB.exFilterScope || null,
-          p_include_revoked: false,
-          p_limit: 60,
-          p_cursor_created_at: null,
-          p_cursor_id: null,
-        });
-        if (r.error) throw r.error;
-        SUB.exemptions = r.data?.items || (Array.isArray(r.data) ? r.data : []);
-      } else if (SUB.adminTab === 'methods') {
+      if (targetTab === 'pending') {
+        const res = await P3.fetchAllCursorPages(
+          async ({ limit, cursor }) => {
+            const r = await db.rpc('sub_v2_pending_requests', {
+              p_limit: limit,
+              p_cursor_created_at: cursor?.created_at || null,
+              p_cursor_id: cursor?.id || null,
+            });
+            if (!guardOk(ownerUid, seq, adminSeq, true)) return { aborted: true };
+            if (r.error) throw r.error;
+            return r.data;
+          },
+          { pageSize: 30, maxPages: 20 },
+        );
+        if (res.aborted || !guardOk(ownerUid, seq, adminSeq, true)) return;
+        SUB.pending = res.items;
+        SUB.pendingCursor = res.nextCursor || null;
+      } else if (targetTab === 'exemptions') {
+        const res = await P3.fetchAllCursorPages(
+          async ({ limit, cursor }) => {
+            const r = await db.rpc('sub_v2_list_exemptions', {
+              p_scope: targetScope,
+              p_include_revoked: false,
+              p_limit: limit,
+              p_cursor_created_at: cursor?.created_at || null,
+              p_cursor_id: cursor?.id || null,
+            });
+            if (!guardOk(ownerUid, seq, adminSeq, true)) return { aborted: true };
+            if (r.error) throw r.error;
+            return r.data;
+          },
+          { pageSize: 50, maxPages: 20 },
+        );
+        if (res.aborted || !guardOk(ownerUid, seq, adminSeq, true)) return;
+        SUB.exemptions = res.items;
+        SUB.exemptionsCursor = res.nextCursor || null;
+      } else if (targetTab === 'methods') {
         const r = await db.rpc('sub_v2_list_payment_methods_admin');
+        if (!guardOk(ownerUid, seq, adminSeq, true)) return;
         if (r.error) throw r.error;
         SUB.adminMethods = r.data?.payment_methods || [];
         SUB.supportWa = r.data?.support_whatsapp || '';
       }
     } catch (e) {
+      if (!guardOk(ownerUid, seq, adminSeq, true)) return;
       SUB.err = friendlyErr(e);
     }
+    if (!guardOk(ownerUid, seq, adminSeq, true)) return;
+    SUB.adminLoading = false;
+    paintSubscriptionDlg();
+  }
+
+  async function loadMoreAdminPending() {
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || !SUB.isOwner || !SUB.pendingCursor || SUB.pendingLoadingMore || !online()) return;
+    const seq = ++adminSeq;
+    const startCursor = { created_at: SUB.pendingCursor.created_at, id: SUB.pendingCursor.id };
+    SUB.pendingLoadingMore = true;
+    SUB.err = '';
+    paintSubscriptionDlg();
+    try {
+      const res = await P3.fetchAllCursorPages(
+        async ({ limit, cursor }) => {
+          const r = await db.rpc('sub_v2_pending_requests', {
+            p_limit: limit,
+            p_cursor_created_at: cursor?.created_at || null,
+            p_cursor_id: cursor?.id || null,
+          });
+          if (!guardOk(ownerUid, seq, adminSeq, true)) return { aborted: true };
+          if (r.error) throw r.error;
+          return r.data;
+        },
+        { pageSize: 30, maxPages: 20, initialCursor: startCursor, initialItems: SUB.pending },
+      );
+      if (res.aborted || !guardOk(ownerUid, seq, adminSeq, true)) return;
+      SUB.pending = res.items;
+      SUB.pendingCursor = res.nextCursor || null;
+    } catch (e) {
+      if (!guardOk(ownerUid, seq, adminSeq, true)) return;
+      SUB.err = friendlyErr(e);
+    }
+    if (!guardOk(ownerUid, seq, adminSeq, true)) return;
+    SUB.pendingLoadingMore = false;
+    paintSubscriptionDlg();
+  }
+
+  async function loadMoreAdminExemptions() {
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || !SUB.isOwner || !SUB.exemptionsCursor || SUB.exemptionsLoadingMore || !online()) return;
+    const seq = ++adminSeq;
+    const targetScope = SUB.exFilterScope || null;
+    const startCursor = { created_at: SUB.exemptionsCursor.created_at, id: SUB.exemptionsCursor.id };
+    SUB.exemptionsLoadingMore = true;
+    SUB.err = '';
+    paintSubscriptionDlg();
+    try {
+      const res = await P3.fetchAllCursorPages(
+        async ({ limit, cursor }) => {
+          const r = await db.rpc('sub_v2_list_exemptions', {
+            p_scope: targetScope,
+            p_include_revoked: false,
+            p_limit: limit,
+            p_cursor_created_at: cursor?.created_at || null,
+            p_cursor_id: cursor?.id || null,
+          });
+          if (!guardOk(ownerUid, seq, adminSeq, true)) return { aborted: true };
+          if (r.error) throw r.error;
+          return r.data;
+        },
+        { pageSize: 50, maxPages: 20, initialCursor: startCursor, initialItems: SUB.exemptions },
+      );
+      if (res.aborted || !guardOk(ownerUid, seq, adminSeq, true)) return;
+      SUB.exemptions = res.items;
+      SUB.exemptionsCursor = res.nextCursor || null;
+    } catch (e) {
+      if (!guardOk(ownerUid, seq, adminSeq, true)) return;
+      SUB.err = friendlyErr(e);
+    }
+    if (!guardOk(ownerUid, seq, adminSeq, true)) return;
+    SUB.exemptionsLoadingMore = false;
     paintSubscriptionDlg();
   }
 
@@ -1039,6 +1353,16 @@
     }
   }
 
+  function renderPriceCopyRow() {
+    const q = currentQuoteForMonths(SUB.form.months);
+    if (!q) return '';
+    const amt = P3.formatMoneyMinor(q.amount_minor, q.currency);
+    return `<div class="p3-method-head p3-price-copy-row">
+      <span class="p3-note">المبلغ المطلوب (${h(q.label_ar || `${q.months} شهر`)}): <b class="p3-amount-strong" dir="ltr">${h(amt)}</b></span>
+      <button type="button" class="nx-btn nx-text" aria-label="نسخ المبلغ ${h(amt)}" onclick="HalaqatiP3UI.copyAmount(${Number(q.months)})">نسخ المبلغ</button>
+    </div>`;
+  }
+
   function paintSubscriptionDlg() {
     const st = SUB.status;
     const stMeta = st ? P3.resolveSubscriptionState(st.state) : null;
@@ -1058,7 +1382,8 @@
     if (SUB.loading) {
       body += NX.skeleton(3);
     } else if (SUB.tab === 'overview') {
-      const exReason = st?.exemption_reason || st?.exemption?.reason || '';
+      const rawExReason = st?.exemption_reason || st?.exemption?.reason || '';
+      const exReason = P3.cleanExemptionReason ? P3.cleanExemptionReason(rawExReason) : rawExReason;
       const exScope = st?.exemption_scope || st?.exemption?.scope || '';
       const exExp = st?.exemption_expires_at || st?.exemption?.expires_at || '';
       const wa = P3.buildWhatsappUrl(SUB.config?.support_whatsapp, 'مرحبًا، أحتاج مساعدة بخصوص اشتراك حلقاتي');
@@ -1066,7 +1391,7 @@
         ? NX.card(`<div class="p3-stack">
             <div class="p3-method-head"><b>${h(stMeta.arabicLabel)}</b>${NX.pill(h(stMeta.badge), stMeta.statusKind)}</div>
             <p class="p3-note">ينتهي في: <b>${h(fmtDate(st.active_until || st.grace_until || st.trial_end))}</b>${st.days_remaining != null ? ` · المتبقي: <b>${h(st.days_remaining)} يوم</b>` : ''}</p>
-            ${exReason ? NX.notice(`إعفاء نشط${exScope ? ` (${h(scopeLabelAr(exScope))})` : ''}: ${h(exReason)}${exExp ? ` · ينتهي: ${h(fmtDate(exExp))}` : ' · دائم'}`, 'info') : ''}
+            ${(rawExReason || exScope) ? NX.notice(`إعفاء نشط${exScope ? ` (${h(scopeLabelAr(exScope))})` : ''}${exReason ? `: ${h(exReason)}` : ''}${exExp ? ` · ينتهي: ${h(fmtDate(exExp))}` : ' · دائم'}`, 'info') : ''}
             ${st.state === 'account_restricted' ? NX.notice('هذا الحساب مقيّد حاليًا ولا يمكن تقديم طلب تجديد. تواصل مع إدارة المنصة.', 'danger') : ''}
             ${st.pending_request ? NX.notice('يوجد طلب تجديد قيد المراجعة حاليًا.', 'warning') : ''}
             ${wa ? `<a class="nx-btn nx-outlined" href="${h(wa)}" target="_blank" rel="noopener noreferrer">تواصل عبر واتساب الدعم</a>` : ''}
@@ -1075,7 +1400,7 @@
       if (!payBlocked && st?.quotes?.length) {
         body += `<div class="p3-grid-2">${st.quotes.map((q) =>
           `<button type="button" class="p3-quote" aria-pressed="${SUB.form.months === Number(q.months)}" onclick="HalaqatiP3UI.subPickMonths(${Number(q.months)})"><b>${h(q.label_ar || `${q.months} أشهر`)}</b><small>${h(P3.formatMoneyMinor(q.amount_minor, q.currency))}</small></button>`
-        ).join('')}</div>`;
+        ).join('')}</div>${renderPriceCopyRow()}`;
       }
     } else if (SUB.tab === 'pay') {
       const methods = SUB.config?.payment_methods || [];
@@ -1088,6 +1413,7 @@
           const q = currentQuoteForMonths(m);
           return `<button type="button" class="p3-quote" aria-pressed="${SUB.form.months === m}" onclick="HalaqatiP3UI.subPickMonths(${m})"><b>${m === 1 ? 'شهر واحد' : m === 3 ? '3 أشهر' : m === 6 ? '6 أشهر' : 'سنة (12 شهرًا)'}</b><small>${h(q ? P3.formatMoneyMinor(q.amount_minor, q.currency) : 'حسب تسعيرة الخادم')}</small></button>`;
         }).join('')}</div>
+        ${renderPriceCopyRow()}
         ${methods.length ? `<div class="p3-stack" role="radiogroup" aria-label="اختر طريقة الدفع">${methods.map((m, idx) => {
           const checked = SUB.form.paymentMethodId === m.id;
           return `<div class="p3-method p3-method-radio" role="radio" tabindex="0" aria-checked="${checked}" onclick="HalaqatiP3UI.subPickMethodIdx(${idx})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HalaqatiP3UI.subPickMethodIdx(${idx});}">
@@ -1141,33 +1467,37 @@
         ).join('')}
       </div>`;
       if (SUB.adminTab === 'pending') {
-        body += SUB.pending.length
-          ? `<div class="p3-stack">${SUB.pending.map((it, idx) => {
-              const hasRec = Boolean(it.receipt_object_path) && !it.receipt_purged_at;
-              const dupCount = Math.max(0, Math.trunc(Number(it.receipt_duplicate_count) || 0));
-              const isVerifying = SUB.verifyingId === it.id;
-              return `<div class="p3-method">
-                <div class="p3-method-head">
-                  <b>${h(it.requester_name || it.account_id)}${it.requester_role_label ? ` <span class="p3-role-tag">(${h(it.requester_role_label)})</span>` : ''}</b>
-                  <span class="p3-amount-strong">${h(P3.formatMoneyMinor(it.amount_minor, it.currency))} (${h(it.months)}ش)</span>
-                </div>
-                <small class="p3-note">${h(fmtDate(it.created_at))}${it.payment_method_title ? ` · ${h(it.payment_method_title)}` : ''} · مرجع: ${h(it.reference_code || '—')} · المرسِل: ${h(it.sender_info || '—')}</small>
-                ${it.note ? `<small class="p3-note">ملاحظة: ${h(it.note)}</small>` : ''}
-                ${(hasRec || dupCount > 0) ? `<div class="p3-badges-row">
-                  ${hasRec ? (it.receipt_verified
-                    ? `<span class="p3-badge-chip p3-badge-ok">إيصال متحقق · ${h(fmtKb(it.receipt_size_bytes || 0))}</span>`
-                    : `<span class="p3-badge-chip p3-badge-wait">بانتظار فحص الإيصال</span>`) : ''}
-                  ${dupCount > 0 ? `<span class="p3-badge-chip p3-badge-dup">مكرر (${dupCount})</span>` : ''}
-                </div>` : ''}
-                <div class="p3-tabs">
-                  ${hasRec ? NX.btn('معاينة الإيصال', { kind: 'outlined', small: true, onclick: `HalaqatiP3UI.previewReceiptIdx(${idx})` }) : ''}
-                  ${hasRec ? NX.btn(isVerifying ? 'جارٍ الفحص…' : 'فحص الإيصال', { kind: 'outlined', small: true, disabled: isVerifying, onclick: `HalaqatiP3UI.verifyReqIdx(${idx})` }) : ''}
-                  ${NX.btn('اعتماد', { small: true, onclick: `HalaqatiP3UI.approveReqIdx(${idx})` })}
-                  ${NX.btn('رفض', { kind: 'danger', small: true, onclick: `HalaqatiP3UI.rejectReqIdx(${idx})` })}
-                </div>
-              </div>`;
-            }).join('')}</div>`
-          : NX.empty('لا توجد طلبات معلّقة.');
+        body += SUB.adminLoading && !SUB.pending.length
+          ? NX.skeleton(2)
+          : SUB.pending.length
+            ? `<div class="p3-stack">${SUB.pending.map((it, idx) => {
+                const hasRec = Boolean(it.receipt_object_path) && !it.receipt_purged_at;
+                const dupCount = Math.max(0, Math.trunc(Number(it.receipt_duplicate_count) || 0));
+                const isVerifying = SUB.verifyingId === it.id;
+                return `<div class="p3-method">
+                  <div class="p3-method-head">
+                    <b>${h(it.requester_name || it.account_id)}${it.requester_role_label ? ` <span class="p3-role-tag">(${h(it.requester_role_label)})</span>` : ''}</b>
+                    <span class="p3-amount-strong">${h(P3.formatMoneyMinor(it.amount_minor, it.currency))} (${h(it.months)}ش)</span>
+                  </div>
+                  <small class="p3-note">${h(fmtDate(it.created_at))}${it.payment_method_title ? ` · ${h(it.payment_method_title)}` : ''} · مرجع: ${h(it.reference_code || '—')} · المرسِل: ${h(it.sender_info || '—')}</small>
+                  ${it.note ? `<small class="p3-note">ملاحظة: ${h(it.note)}</small>` : ''}
+                  ${(hasRec || dupCount > 0) ? `<div class="p3-badges-row">
+                    ${hasRec ? (it.receipt_verified
+                      ? `<span class="p3-badge-chip p3-badge-ok">إيصال متحقق · ${h(fmtKb(it.receipt_size_bytes || 0))}</span>`
+                      : `<span class="p3-badge-chip p3-badge-wait">بانتظار فحص الإيصال</span>`) : ''}
+                    ${dupCount > 0 ? `<span class="p3-badge-chip p3-badge-dup">مكرر (${dupCount})</span>` : ''}
+                  </div>` : ''}
+                  <div class="p3-tabs">
+                    ${hasRec ? NX.btn('معاينة الإيصال', { kind: 'outlined', small: true, onclick: `HalaqatiP3UI.previewReceiptIdx(${idx})` }) : ''}
+                    ${hasRec ? NX.btn(isVerifying ? 'جارٍ الفحص…' : 'فحص الإيصال', { kind: 'outlined', small: true, disabled: isVerifying, onclick: `HalaqatiP3UI.verifyReqIdx(${idx})` }) : ''}
+                    ${NX.btn('اعتماد', { small: true, onclick: `HalaqatiP3UI.approveReqIdx(${idx})` })}
+                    ${NX.btn('رفض', { kind: 'danger', small: true, onclick: `HalaqatiP3UI.rejectReqIdx(${idx})` })}
+                  </div>
+                </div>`;
+              }).join('')}
+              ${SUB.pendingCursor ? `<div class="p3-load-more">${NX.btn(SUB.pendingLoadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد', { kind: 'outlined', full: true, disabled: SUB.pendingLoadingMore, onclick: 'HalaqatiP3UI.loadMorePending()' })}</div>` : ''}
+              </div>`
+            : NX.empty('لا توجد طلبات معلّقة.');
       } else if (SUB.adminTab === 'exemptions') {
         const qNorm = String(SUB.exFilterText || '').trim().toLowerCase();
         const filteredEx = SUB.exemptions.filter((e) => {
@@ -1193,13 +1523,15 @@
               `<button type="button" class="p3-chip" aria-pressed="${SUB.exFilterScope === s.value}" onclick="HalaqatiP3UI.exFilterScope('${s.value}')">${s.filterLabel}</button>`
             ).join('')}
           </div>
-          ${filteredEx.length ? filteredEx.map((e) =>
-            `<div class="p3-method">
+          ${SUB.adminLoading && !SUB.exemptions.length ? NX.skeleton(2) : (filteredEx.length ? filteredEx.map((e) => {
+            const cleanReason = P3.cleanExemptionReason ? P3.cleanExemptionReason(e.reason || '') : (e.reason || '');
+            return `<div class="p3-method">
               <div class="p3-method-head"><b>${h(e.target_label || e.target_id)} (${h(scopeLabelAr(e.scope))})</b>${NX.btn('إلغاء', { kind: 'danger', small: true, onclick: `HalaqatiP3UI.revokeEx('${h(e.id)}')` })}</div>
-              <small class="p3-note">${h(e.reason || '')}</small>
+              ${cleanReason ? `<small class="p3-note">${h(cleanReason)}</small>` : ''}
               <small class="p3-note">${e.expires_at ? `ينتهي في: ${h(fmtDate(e.expires_at))}` : 'إعفاء دائم'}</small>
-            </div>`
-          ).join('') : NX.empty('لا توجد إعفاءات نشطة مطابقة.')}
+            </div>`;
+          }).join('') : NX.empty('لا توجد إعفاءات نشطة مطابقة.'))}
+          ${SUB.exemptionsCursor ? `<div class="p3-load-more">${NX.btn(SUB.exemptionsLoadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد', { kind: 'outlined', full: true, disabled: SUB.exemptionsLoadingMore, onclick: 'HalaqatiP3UI.loadMoreExemptions()' })}</div>` : ''}
         </div>`;
       } else {
         body += `<div class="p3-stack">
@@ -1221,7 +1553,10 @@
   }
 
   async function subSubmit() {
-    if (SUB.submitting || SUB.compressing || !online()) return;
+    const ownerUid = uid();
+    if (!ownerUid || SUB.submitting || SUB.compressing || !online()) return;
+    if (SUB.loadedUid && SUB.loadedUid !== ownerUid) { ensureAccountIsolated(ownerUid); return; }
+    const seq = openSeq;
     const { hasPending, hasProof, blocked } = computePayGuards();
     if (blocked) { SUB.err = 'هذا الحساب غير متاح لتقديم طلب تجديد.'; return paintSubscriptionDlg(); }
     if (hasPending) { SUB.err = 'لديك طلب تجديد قيد المراجعة بالفعل.'; return paintSubscriptionDlg(); }
@@ -1238,11 +1573,12 @@
         const chk = P3.validateReceiptFile(SUB.receiptMeta.file);
         if (!chk.ok) throw new Error(chk.error);
         // Live server requires {lower(uid)}/{lower(idempotency_key)}/receipt.{ext}
-        receiptPath = P3.buildReceiptStoragePath(uid(), SUB.form.idempotencyKey, chk.mime);
+        receiptPath = P3.buildReceiptStoragePath(ownerUid, SUB.form.idempotencyKey, chk.mime);
         const up = await db.storage.from('subscription-receipts').upload(receiptPath, SUB.receiptMeta.file, {
           contentType: chk.mime,
           upsert: false,
         });
+        if (!guardOk(ownerUid, seq, openSeq, false)) { SUB.submitting = false; return; }
         if (up.error && !/already exists|duplicate/i.test(String(up.error.message || ''))) {
           throw up.error;
         }
@@ -1260,10 +1596,12 @@
         senderInfo: SUB.form.senderInfo,
       });
       const r = await db.rpc('sub_v2_submit_request', args);
+      if (uid() !== ownerUid) { SUB.submitting = false; return; }
       if (r.error) throw r.error;
 
       const submittedId = r.data?.id || '';
-      clearPendingIntent();
+      clearPendingIntent(ownerUid);
+      if (!guardOk(ownerUid, seq, openSeq, true)) { SUB.submitting = false; return; }
       revokeReceiptPreview();
       SUB.form.referenceCode = '';
       SUB.form.note = '';
@@ -1273,8 +1611,10 @@
       if (receiptPath && submittedId) {
         try {
           await invokeReceiptFn({ action: 'verify', request_id: submittedId });
+          if (!guardOk(ownerUid, seq, openSeq, true)) { SUB.submitting = false; return; }
           say('تم إرسال طلب التجديد والتحقق من الإيصال بنجاح');
         } catch (_vErr) {
+          if (!guardOk(ownerUid, seq, openSeq, true)) { SUB.submitting = false; return; }
           say('تم إرسال الطلب، وسيُفحص الإيصال تلقائيًا عند المراجعة');
         }
       } else {
@@ -1284,12 +1624,14 @@
       SUB.submitting = false;
       return openSubscriptionDialog('history');
     } catch (e) {
+      if (uid() !== ownerUid) { SUB.submitting = false; return; }
       const msg = String(e?.message || e || '').toUpperCase();
       if (msg.includes('PENDING_ALREADY_EXISTS') || msg.includes('ACCOUNT_EXEMPT')) {
-        clearPendingIntent();
+        clearPendingIntent(ownerUid);
       }
-      SUB.err = friendlyErr(e);
       SUB.submitting = false;
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
+      SUB.err = friendlyErr(e);
       paintSubscriptionDlg();
     }
   }
@@ -1364,7 +1706,9 @@
   }
 
   async function submitApprove() {
-    if (!approveModal || approveModal.saving) return;
+    const ownerUid = uid();
+    if (!ownerUid || !approveModal || approveModal.saving) return;
+    const seq = openSeq;
     const v = approveValidationState();
     if (!v.valid) return;
     approveModal.saving = true;
@@ -1379,12 +1723,14 @@
         idempotencyKey: approveModal.idemKey,
       });
       const r = await db.rpc('sub_v2_approve_request', args);
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       if (r.error) throw r.error;
       NX.closeDialog('p3ApproveDlg');
       approveModal = null;
       say('تم اعتماد الطلب وتفعيل الاشتراك');
       loadAdminData();
     } catch (e) {
+      if (!guardOk(ownerUid, seq, openSeq, true) || !approveModal) return;
       approveModal.err = friendlyErr(e);
       approveModal.saving = false;
       paintApproveModal();
@@ -1435,7 +1781,9 @@
   }
 
   async function submitReject() {
-    if (!rejectModal || rejectModal.saving) return;
+    const ownerUid = uid();
+    if (!ownerUid || !rejectModal || rejectModal.saving) return;
+    const seq = openSeq;
     const len = String(rejectModal.reason || '').trim().length;
     if (len < 3 || len > 500) return;
     rejectModal.saving = true;
@@ -1448,12 +1796,14 @@
         idempotencyKey: rejectModal.idemKey,
       });
       const r = await db.rpc('sub_v2_reject_request', args);
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       if (r.error) throw r.error;
       NX.closeDialog('p3RejectDlg');
       rejectModal = null;
       say('تم رفض الطلب');
       loadAdminData();
     } catch (e) {
+      if (!guardOk(ownerUid, seq, openSeq, true) || !rejectModal) return;
       rejectModal.err = friendlyErr(e);
       rejectModal.saving = false;
       paintRejectModal();
@@ -1523,7 +1873,9 @@
   }
 
   async function submitGrantEx() {
-    if (!grantExModal || grantExModal.saving) return;
+    const ownerUid = uid();
+    if (!ownerUid || !grantExModal || grantExModal.saving) return;
+    const seq = openSeq;
     const exp = parseExpiryIso(grantExModal.expiresDate);
     if (!String(grantExModal.reason || '').trim() || !exp.ok) return;
     grantExModal.saving = true;
@@ -1538,6 +1890,7 @@
         idempotencyKey: grantExModal.idemKey,
       });
       const r = await db.rpc('grant_exemption', args);
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       if (r.error) throw r.error;
       NX.closeDialog('p3GrantExDlg');
       grantExModal = null;
@@ -1545,6 +1898,7 @@
       SUB.exTargets = [];
       loadAdminData();
     } catch (e) {
+      if (!guardOk(ownerUid, seq, openSeq, true) || !grantExModal) return;
       grantExModal.err = friendlyErr(e);
       grantExModal.saving = false;
       paintGrantExModal();
@@ -1552,32 +1906,57 @@
   }
 
   async function exSearch() {
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || !SUB.isOwner || !online()) return;
+    const seq = ++exSearchSeq;
     try {
       const r = await db.rpc('sub_v2_search_exemption_targets', { p_scope: SUB.exScope, p_query: SUB.exQuery.trim() });
+      if (!guardOk(ownerUid, seq, exSearchSeq, true)) return;
       if (r.error) throw r.error;
       SUB.exTargets = Array.isArray(r.data) ? r.data : [];
       paintSubscriptionDlg();
-    } catch (e) { SUB.err = friendlyErr(e); paintSubscriptionDlg(); }
+    } catch (e) {
+      if (!guardOk(ownerUid, seq, exSearchSeq, true)) return;
+      SUB.err = friendlyErr(e);
+      paintSubscriptionDlg();
+    }
   }
 
   function revokeEx(exemptionId) {
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || !SUB.isOwner) return;
     NX.confirm('إلغاء الإعفاء', 'هل أنت متأكد من إلغاء هذا الإعفاء؟', 'إلغاء الإعفاء', async () => {
+      if (uid() !== ownerUid) return;
+      const seq = openSeq;
       try {
         const args = P3.buildRevokeExemptionArgs({ exemptionId, reason: 'إلغاء إداري', idempotencyKey: makeUuid() });
         const r = await db.rpc('revoke_exemption', args);
+        if (!guardOk(ownerUid, seq, openSeq, true)) return;
         if (r.error) throw r.error;
         say('أُلغي الإعفاء');
         loadAdminData();
-      } catch (e) { SUB.err = friendlyErr(e); paintSubscriptionDlg(); }
+      } catch (e) {
+        if (!guardOk(ownerUid, seq, openSeq, true)) return;
+        SUB.err = friendlyErr(e);
+        paintSubscriptionDlg();
+      }
     }, { danger: true });
   }
 
   async function saveWa() {
+    const ownerUid = uid();
+    if (!ownerUid || SUB.loadedUid !== ownerUid || !SUB.isOwner) return;
+    const seq = openSeq;
     try {
       const r = await db.rpc('sub_v2_set_support_whatsapp', { p_whatsapp: SUB.supportWa.trim() || null });
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
       if (r.error) throw r.error;
       say('تم حفظ رقم واتساب الدعم');
-    } catch (e) { SUB.err = friendlyErr(e); paintSubscriptionDlg(); }
+    } catch (e) {
+      if (!guardOk(ownerUid, seq, openSeq, true)) return;
+      SUB.err = friendlyErr(e);
+      paintSubscriptionDlg();
+    }
   }
 
   document.addEventListener('keydown', (e) => {
@@ -1602,8 +1981,14 @@
     previewReceipt,
     previewReceiptIdx(i) { const it = SUB.pending[i]; if (it) previewReceipt(it.id, `إيصال: ${it.requester_name || ''}`); },
     verifyReqIdx(i) { const it = SUB.pending[i]; if (it) verifyPendingReceipt(it.id); },
-    subTab(t) { SUB.tab = t; SUB.err = ''; paintSubscriptionDlg(); if (t === 'admin') loadAdminData(); },
-    adminTab(t) { SUB.adminTab = t; SUB.err = ''; loadAdminData(); },
+    subTab(t) {
+      if (ensureAccountIsolated()) { openSubscriptionDialog(t); return; }
+      SUB.tab = t; SUB.err = ''; paintSubscriptionDlg(); if (t === 'admin') loadAdminData();
+    },
+    adminTab(t) {
+      if (ensureAccountIsolated()) { openSubscriptionDialog('admin'); return; }
+      SUB.adminTab = t; SUB.err = ''; loadAdminData();
+    },
     subPickMonths(m) { SUB.form.months = Number(m); resetIntentOnEdit(); paintSubscriptionDlg(); },
     subPickMethodIdx(i) {
       const m = (SUB.config?.payment_methods || [])[i];
@@ -1616,11 +2001,20 @@
       const m = (SUB.config?.payment_methods || [])[i];
       if (m?.account_value) copyText(String(m.account_value));
     },
+    copyAmount(months = SUB.form.months) {
+      const q = currentQuoteForMonths(months);
+      if (!q) return;
+      const numeric = formatPriceCopyValue(q);
+      const display = P3.formatMoneyMinor(q.amount_minor, q.currency);
+      if (numeric) copyText(numeric, `تم نسخ المبلغ: ${display}`);
+    },
     subField(k, v) { SUB.form[k] = v; resetIntentOnEdit(); syncPaySubmitBtn(); },
     subFile: handleReceiptFileChange,
     clearReceipt: clearReceiptFile,
     subSubmit,
     loadMoreHistory,
+    loadMorePending: loadMoreAdminPending,
+    loadMoreExemptions: loadMoreAdminExemptions,
     approveReqIdx(i) { const it = SUB.pending[i]; if (it) openApproveModal(it); },
     appField(k, v) { if (!approveModal) return; approveModal[k] = v; syncApproveModalUi(); },
     submitApprove,
@@ -1630,7 +2024,10 @@
     editMethodIdx(i) { const m = SUB.adminMethods[i]; if (m && window.HalaqatiP5UI?.openPaymentMethodEditor) window.HalaqatiP5UI.openPaymentMethodEditor(m); },
     exScope(v) { SUB.exScope = v; SUB.exTargets = []; },
     exQuery(v) { SUB.exQuery = v; },
-    exFilterScope(v) { SUB.exFilterScope = v; loadAdminData(); },
+    exFilterScope(v) {
+      if (ensureAccountIsolated()) { openSubscriptionDialog('admin'); return; }
+      SUB.exFilterScope = v; SUB.exemptionsCursor = null; loadAdminData();
+    },
     exFilterText(v) { SUB.exFilterText = v; paintSubscriptionDlg(); },
     exSearch,
     grantExIdx(i) { const t = SUB.exTargets[i]; if (t) openGrantExModal(t); },

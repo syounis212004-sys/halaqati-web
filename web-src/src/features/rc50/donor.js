@@ -59,11 +59,59 @@
     ${news.length?sec('آخر أخبار الحلقة','أثري','donor_impact',news.slice(0,2).map(n=>`<div class="dn-news"><b>${e(n.title)}</b>${n.body?`<p>${e(n.body)}</p>`:''}</div>`).join('')):''}`;
   }});
 
-  // ================= honoured students =================
-  const A=R.da={month:null,scope:'halaqa'};
+  // ================= honoured students (RC46 + V2 approved fallback) =================
+  const A=R.da={month:null,scope:'halaqa',mode:null,v2Month:lastMonth(),v2Halaqa:null,v2Track:null,v2Gen:0,v2Ctx:[],v2Rows:[]};
+  const V2_REG=[['general_hifz','الحفظ العام'],['tathbit','التثبيت'],['attendance','الحضور'],['behavior','السلوك'],['improvement','التحسّن']];
+  const V2_PRG=[['program','البرنامج'],['attendance','الحضور'],['behavior','السلوك'],['improvement','التحسّن']];
+  const v2Tracks=t=>t&&t!=='regular'?V2_PRG:V2_REG;
+  const v2TrackLbl=k=>([...V2_REG,...V2_PRG].find(x=>x[0]===k)||[])[1]||k;
+  const v2Opts=(arr,cur)=>arr.map(([v,l])=>`<option value="${e(v)}" ${v===cur?'selected':''}>${e(l)}</option>`).join('');
+  const v2ValidM=m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(String(m||''));
+  const renderDonorV2=async(seg,v2Scopes)=>{
+    const gen=++A.v2Gen;
+    A.v2Ctx=v2Scopes;
+    if(!v2ValidM(A.v2Month))A.v2Month=lastMonth();
+    let cur=v2Scopes.find(c=>c.id===A.v2Halaqa);
+    if(!cur){cur=v2Scopes[0];A.v2Halaqa=cur.id}
+    const tracks=v2Tracks(cur.type);
+    if(!tracks.some(t=>t[0]===A.v2Track))A.v2Track=tracks[0][0];
+    const reqMonth=A.v2Month,reqHalaqa=A.v2Halaqa,reqTrack=A.v2Track;
+    const [snap,photos]=await Promise.all([
+      safe(()=>R.rpc('rc_awards_v2_snapshot',{p_month:reqMonth+'-01',p_halaqa:reqHalaqa,p_track:reqTrack}),null),
+      R.awardPhotos(reqMonth)
+    ]);
+    if(gen!==A.v2Gen||A.v2Month!==reqMonth||A.v2Halaqa!==reqHalaqa||A.v2Track!==reqTrack)return '';
+    const rows=Array.isArray(snap?.rows)?snap.rows:[];
+    A.v2Rows=rows;
+    const filters=R.card(`<div class="dn-two">
+        <label class="dn-field"><span>الشهر</span><input id="dV2Month" type="month" value="${e(reqMonth)}" onchange="RC50.dV2Month(this.value)"></label>
+        <label class="dn-field"><span>الحلقة</span><select id="dV2Halaqa" onchange="RC50.dV2Halaqa(this.value)">${v2Opts(v2Scopes.map(s=>[s.id,s.name]),reqHalaqa)}</select></label>
+      </div>
+      <label class="dn-field"><span>المسار</span><select id="dV2Track" onchange="RC50.dV2Track(this.value)">${v2Opts(tracks,reqTrack)}</select></label>`);
+    if(!snap||snap.status!=='approved'||!rows.length){
+      return `${seg}${filters}${R.card(R.empty('لا توجد نتائج تكريم معتمدة لهذا الشهر والمسار بعد. سيصلك إشعار عند اعتماد المدير.'))}`;
+    }
+    const list=rows.map((w,i)=>{
+      const rank=Number(w.rank)||0,sc=w.grade&&typeof w.grade.score==='number'?R.score(w.grade.score):'<bdi dir="ltr">—</bdi>';
+      const lvl=['','المستوى الذهبي','المستوى الفضي','المستوى البرونزي'][rank]||'مكرَّم';
+      return `<div class="dn-win"><div class="dn-row between">
+        <div class="dn-row">${R.av(w,rank?'m'+rank:'gold',photos)}<div><b>${e(w.name)}</b><small>${e(w.category_name||'بدون فئة')} · ${sc}</small></div></div>
+        <span class="dn-badge on">${e(lvl)}</span>
+      </div><div class="dn-actions">${R.btn('التفاصيل والتواصل',`RC50.dV2Winner(${i})`,'tonal')}</div></div>`;
+    }).join('');
+    return `${seg}${filters}${R.card(`<small class="dn-gold">نجوم الشهر المعتمدون (V2)</small><h3>${e(cur.name)} · ${e(v2TrackLbl(reqTrack))} · ${e(R.monthLabel(reqMonth))}</h3>${list}`)}`;
+  };
   R.page('donor_awards',{title:'المكرَّمون',roles:OBS,render:async()=>{
-    const months=await R.rpc('rc46_award_months');
-    if(!months.length)return `${R.card(R.empty('لم يُعتمد تكريم أي شهر بعد. سيصلك إشعار عند اعتماد المدير.'))}`;
+    const [months,rawCtx]=await Promise.all([
+      safe(()=>R.rpc('rc46_award_months'),[]),
+      safe(()=>R.rpc('rc_awards_v2_context'),[])
+    ]);
+    const v2Scopes=(Array.isArray(rawCtx)?rawCtx:[]).filter(c=>c&&c.role==='donor');
+    if(!A.mode)A.mode=months.length?'rc46':(v2Scopes.length?'v2':'rc46');
+    if(A.mode==='v2'&&!v2Scopes.length)A.mode='rc46';
+    const seg=v2Scopes.length?R.seg([['rc46','الأرشيف (RC46)'],['v2','التكريم المعتمد (V2)']],A.mode,'RC50.dAwMode'):'';
+    if(A.mode==='v2')return renderDonorV2(seg,v2Scopes);
+    if(!months.length)return `${seg}${R.card(R.empty('لم يُعتمد تكريم أي شهر بعد. سيصلك إشعار عند اعتماد المدير.'))}`;
     const keys=months.map(m=>String(m.month).slice(0,7));
     if(!A.month||!keys.includes(A.month))A.month=keys[0];
     const [data,photos]=await Promise.all([R.rpc('rc46_donor_awards',{p_month:A.month+'-01',p_scope:A.scope}),R.awardPhotos(A.month)]);
@@ -74,8 +122,30 @@
         return `<div class="dn-pod p${r}"><button type="button" class="dn-pod-btn" onclick="RC50.dWinner(${i})">${R.av(w,'m'+r,photos)}<b>${e(w.name)}</b><small>${R.score(w.score)}</small><small class="rc85-lvl m${r}">${['','ذهبي','فضي','برونزي'][r]}</small></button><div class="dn-plinth">${r}</div></div>`}).join('')}</div>`};
     const cards=(data.groups||[]).map(g=>{const title=[A.scope==='halaqa'?g.halaqa_name:null,g.category_name].filter(Boolean).join(' · ');
       return R.card(`<small class="dn-gold">نجوم الشهر</small><h3>${e(title)}</h3>${(g.winners||[]).length?pods(g):'<p class="dn-muted">لم يستوفِ أحد شروط التكريم في هذه المجموعة هذا الشهر.</p>'}`)}).join('')+(data.groups&&data.groups.length?R.card('<h3>كيف احتُسب التكريم؟</h3><p>تُجمع خمسة معايير في درجة من 100، ويعتمد المدير النتيجة بعد انتهاء الشهر.</p><div class="rc85-chips">'+['الحفظ','السرد','الحضور','السلوك','جودة التسميع'].map(c=>'<span>'+c+'</span>').join('')+'</div><small class="dn-muted">المستويات: ذهبي للمركز الأول، فضي للثاني، برونزي للثالث.</small>'):'');
-    return `${R.monthPicker(keys,A.month,'RC50.dMonth')}${R.seg([['halaqa','حسب الحلقة'],['category','حسب الفئة']],A.scope,'RC50.dScope')}${cards||R.card(R.empty('لا توجد نتائج لهذا الشهر.'))}`;
+    return `${seg}${R.monthPicker(keys,A.month,'RC50.dMonth')}${R.seg([['halaqa','حسب الحلقة'],['category','حسب الفئة']],A.scope,'RC50.dScope')}${cards||R.card(R.empty('لا توجد نتائج لهذا الشهر.'))}`;
   }});
+  R.dAwMode=m=>{A.mode=m==='v2'?'v2':'rc46';A.v2Gen++;render()};
+  R.dV2Month=m=>{if(!v2ValidM(m))return;A.v2Month=m;A.v2Gen++;render()};
+  R.dV2Halaqa=id=>{
+    A.v2Halaqa=id;
+    const c=A.v2Ctx.find(x=>x.id===id),ts=v2Tracks(c?.type);
+    if(!ts.some(t=>t[0]===A.v2Track))A.v2Track=ts[0][0];
+    A.v2Gen++;render();
+  };
+  R.dV2Track=t=>{A.v2Track=t;A.v2Gen++;render()};
+  R.dV2Winner=async i=>{
+    const w=A.v2Rows[i];if(!w)return;
+    const gen=A.v2Gen,m=A.v2Month,h=A.v2Halaqa,t=A.v2Track;
+    const rank=Number(w.rank)||0,sc=w.grade&&typeof w.grade.score==='number'?R.score(w.grade.score):'<bdi dir="ltr">—</bdi>';
+    const contacts=await safe(()=>R.rpc('rc_awards_v2_contact_read',{p_student:w.student_id,p_halaqa:h,p_month:m+'-01',p_track:t}),[]);
+    if(gen!==A.v2Gen||A.v2Month!==m||A.v2Halaqa!==h||A.v2Track!==t)return;
+    const contactHtml=(Array.isArray(contacts)&&contacts.length)?contacts.map(c=>{
+      const ph=String(c.phone||'').trim();if(!ph)return '';
+      return `<div class="dn-win"><b>${e(c.name||'ولي الأمر')}</b><div class="dn-actions"><a class="dn-btn tonal" href="tel:${e(ph)}">اتصال</a><a class="dn-btn tonal" target="_blank" rel="noopener" href="https://wa.me/${e(ph.replace(/\D/g,''))}">واتساب</a></div></div>`;
+    }).join(''):'<p class="dn-muted">لم يفعّل ولي الأمر مشاركة رقم التواصل معك لهذا الطالب.</p>';
+    const body=`<div class="dn-row">${R.av(w,rank?'m'+rank:'gold',R.photoCache[m]||{})}<div><small class="rc85-lvl ${rank?'m'+rank:''}">${e(['','المستوى الذهبي','المستوى الفضي','المستوى البرونزي'][rank]||'مكرَّم')}</small><small>${e(w.category_name||'')} · ${sc}</small></div></div>${contactHtml}`;
+    R.sheet('dnWinnerV2',w.name,body);
+  };
   R.dMonth=m=>{A.month=m;render()};
   R.dScope=s=>{A.scope=s;render()};
   R.dWinner=i=>{
