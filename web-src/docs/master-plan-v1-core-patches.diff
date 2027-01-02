@@ -3,7 +3,9 @@
 # Covers: F15 (core/runtime.js 403/RLS/subscription outbox guard),
 #         DEC-01 (rc66/exams.js gradeForExam -> activeExamSet),
 #         V06 (phase1/ui.js HalaqatiAmbient + isTathbit),
-#         V07 (phase2/ui.js panel.inert + keyboard-safe sticky footer).
+#         V07 (phase2/ui.js panel.inert + keyboard-safe sticky footer),
+#         G02 (contests/ui.js assignRecorder UI wiring),
+#         G06 (native/plans.js & rc27/guardian.js PlanHistoryLine Arabic l10n).
 
 diff --git a/web-src/src/core/runtime.js b/web-src/src/core/runtime.js
 index c71a78b..5aaf3ea 100644
@@ -128,3 +130,123 @@ index e36d2e6..337c068 100644
    const label=d=>d.kind==='range'?(d.custom||'نطاق مخصص'):d.kind==='juz'?`الجزء ${d.from}`:`الأجزاء ${d.from}–${d.to}`;
    const canExam=()=>['admin','supervisor','teacher'].includes(role());
    const day=t=>{try{return window.gazaFmt?gazaFmt.day(t):String(t||'').slice(0,10)}catch(_e){return String(t||'').slice(0,10)}};
+
+# ---------------------------------------------------------------------------
+# G02: Prayer Competitions V2 — assignRecorder UI wiring (contests/ui.js)
+# Note: Confirm live DB parameter names for public.contest_v2_assign_recorder
+#       (p_op, p_contest, p_user, p_active, p_reason) on Staging before deploy.
+# ---------------------------------------------------------------------------
+diff --git a/web-src/src/features/contests/ui.js b/web-src/src/features/contests/ui.js
+--- a/web-src/src/features/contests/ui.js
++++ b/web-src/src/features/contests/ui.js
+@@ -231,7 +231,7 @@
+     selected:null,detailTab:'daily',day:'',rows:[],dirty:{},bulkMosque:'',search:'',
+     results:[],resultVersion:null,overview:null,corrections:[],corrNext:null,
+     notice:null,busy:false,conflict:false,setup:null,roster:null,wizard:null,
+-    pendingAction:null,pendingOverride:null,
++    pendingAction:null,pendingOverride:null,pendingRecorder:null,
+   };
+   const syncAccount=()=>{
+     const cur=ownerId();
+@@ -240,7 +240,7 @@
+       V2.selected=null;V2.rows=[];V2.dirty={};V2.bulkMosque='';V2.search='';
+       V2.results=[];V2.resultVersion=null;V2.overview=null;V2.corrections=[];V2.corrNext=null;
+       V2.notice=null;V2.busy=false;V2.conflict=false;V2.setup=null;V2.roster=null;V2.wizard=null;
+-      V2.pendingAction=null;V2.pendingOverride=null;
++      V2.pendingAction=null;V2.pendingOverride=null;V2.pendingRecorder=null;
+     }
+   };
+@@ -681,10 +681,12 @@
+         corrErr=L.translateContestV2Error(err,'تعذر تحميل التصحيحات');
+       }
+     }
++    const canAssign=!!c.can_manage&&['active','upcoming','paused','in_review'].includes(st);
+     return `<section class="dn-card"><h3>إدارة حالة المسابقة</h3>
+       <p class="dn-muted">الحالة الحالية: <b>${e(L.CONTEST_V2_STATUS_LABEL[st]||st)}</b></p>
+       ${acts.length?`<div class="pv2-actions">${acts.map(([a,lbl,k])=>R.btn(lbl,`RC50.contestsV2.openAction('${e(a)}','${e(lbl)}')`,k)).join('')}</div>`:'<p class="dn-muted">لا توجد إجراءات إدارية متاحة لحسابك في هذه المرحلة.</p>'}
+     </section>
++    ${canAssign?`<section class="dn-card"><h3>تعيين الراصدين</h3><p class="dn-muted">إسناد صلاحية الرصد لحساب محدّد أو سحبها لهذه المسابقة.</p><div class="pv2-actions">${R.btn('تعيين / إزالة راصد','RC50.contestsV2.openAssignRecorder()','tonal')}</div></section>`:''}
+     ${st!=='pending'?`<section class="dn-card"><h3>طلبات التصحيح والمراجعة</h3>
+@@ -750,6 +752,39 @@
+     }finally{if(!isStale(tok))V2.busy=false}
+   };
++  V2.openAssignRecorder=()=>{
++    const c=V2.selected;if(!c||!c.can_manage||V2.busy)return;
++    V2.pendingRecorder={contestId:c.id,opId:L.newOpId()};
++    R.sheet('pv2Recorder','تعيين أو إزالة راصد للمسابقة',
++      `<div class="dn-field"><label for="pv2RecUser">معرّف حساب الراصد (UUID)</label><input id="pv2RecUser" type="text" dir="ltr" autocomplete="off" placeholder="00000000-0000-4000-8000-000000000000"></div>
++      <label class="dn-check"><input id="pv2RecActive" type="checkbox" checked><span>تفعيل صلاحية الرصد (ألغِ التحديد لسحب الصلاحية)</span></label>
++      <div class="dn-field"><label for="pv2RecReason">السبب / ملاحظة القرار (3 أحرف على الأقل)</label><textarea id="pv2RecReason" rows="2"></textarea></div>
++      <div id="pv2RecErr" class="rc114-notice danger" role="alert" hidden></div>`,
++      R.btn('إلغاء',"RC50.closeSheet('pv2Recorder')",'text')+`<button type="button" id="pv2RecSend" class="dn-btn" onclick="RC50.contestsV2.sendAssignRecorder()">حفظ</button>`);
++  };
++  V2.sendAssignRecorder=async()=>{
++    const pr=V2.pendingRecorder,c=V2.selected;
++    if(!pr||!c||!c.can_manage||V2.busy)return;
++    const errBox=document.getElementById('pv2RecErr');
++    const showErr=t=>{if(errBox){errBox.textContent=t;errBox.hidden=false}};
++    let payload;
++    try{
++      payload=(window.HalaqatiAssignRecorderRules||L).buildAssignRecorderPayload({
++        p_op:pr.opId,
++        p_contest:c.id,
++        p_user:document.getElementById('pv2RecUser')?.value||'',
++        p_active:!!document.getElementById('pv2RecActive')?.checked,
++        p_reason:document.getElementById('pv2RecReason')?.value||'',
++      });
++    }catch(err){return showErr(err.message)}
++    if(offline())return showErr('تعيين الراصد يحتاج اتصالاً بالإنترنت.');
++    const tok=nextTok(),btn=document.getElementById('pv2RecSend');V2.busy=true;R.busy(btn,true);
++    try{
++      await v2Rpc('assignRecorder',payload);
++      if(isStale(tok))return;
++      V2.pendingRecorder=null;
++      R.closeSheet('pv2Recorder');
++      v2Flash(payload.p_active?'تم تعيين الراصد للمسابقة بنجاح.':'تم سحب صلاحية الرصد من الحساب بنجاح.');
++      render();
++    }catch(err){
++      if(isStale(tok))return;
++      R.busy(btn,false);
++      showErr(L.translateContestV2Error(err,'تعذر تحديث صلاحية الراصد.'));
++    }finally{if(!isStale(tok))V2.busy=false}
++  };
+
+# ---------------------------------------------------------------------------
+# G06: PlanHistoryLine Arabic localization (native/plans.js, rc27/guardian.js)
+# Uses window.HalaqatiPlanHistoryL10n loaded in src/main.js
+# ---------------------------------------------------------------------------
+diff --git a/web-src/src/features/native/plans.js b/web-src/src/features/native/plans.js
+--- a/web-src/src/features/native/plans.js
++++ b/web-src/src/features/native/plans.js
+@@ -182,2 +182,2 @@
+-  return `<div class="nx-card np-mi"><div class="np-mi-h"><div class="np-grow"><b>${h(plan.title||TYPE_AR[plan.plan_type]||'خطة')}</b><small>${h(scopeLabel(plan))}</small></div><span class="np-spill">${h(STATUS_AR[plan.status]||plan.status)}</span></div>
+-    <p class="np-mi-l">${h(TYPE_AR[plan.plan_type]||plan.plan_type)} · ${plain(plan.target_pages)} صفحة · من ${h(String(plan.start_date).slice(0,10))} إلى ${h(String(plan.end_date).slice(0,10))}</p>
++  return `<div class="nx-card np-mi"><div class="np-mi-h"><div class="np-grow"><b>${h(plan.title||TYPE_AR[plan.plan_type]||'خطة')}</b><small>${h(scopeLabel(plan))}</small></div><span class="np-spill">${h(STATUS_AR[plan.status]||window.HalaqatiPlanHistoryL10n?.localizePlanStatus(plan.status)||'غير محدد')}</span></div>
++    <p class="np-mi-l">${h(TYPE_AR[plan.plan_type]||window.HalaqatiPlanHistoryL10n?.localizePlanType(plan.plan_type)||'خطة')} · ${plain(plan.target_pages)} صفحة · من ${h(String(plan.start_date).slice(0,10))} إلى ${h(String(plan.end_date).slice(0,10))}</p>
+@@ -199,1 +199,1 @@
+-  for(const p of state.smartPlans||[]){const m=String(p.start_date||'').slice(0,7);if(!m||m>=cur)continue;if(hid&&p.halaqa_id!==hid)continue;live.add(p.id+'|'+m);list.push({key:'p'+p.id,month:m,student:p.student_id||'',title:p.title||'خطة',status:STATUS_AR[p.status]||p.status})}
++  for(const p of state.smartPlans||[]){const m=String(p.start_date||'').slice(0,7);if(!m||m>=cur)continue;if(hid&&p.halaqa_id!==hid)continue;live.add(p.id+'|'+m);list.push({key:'p'+p.id,month:m,student:p.student_id||'',title:p.title||'خطة',status:STATUS_AR[p.status]||window.HalaqatiPlanHistoryL10n?.localizePlanStatus(p.status)||'منتهية'})}
+@@ -373,5 +373,6 @@
+   box().innerHTML=`<div class="np-list">${rows.map(row=>{
+-    const month=String(row.period_month||'').slice(0,7).replace('-','/'),t=Number(row.target_pages)||0,d=Number(row.done_pages)||0,st2=Number(row.sard_target_pages)||0,sd=Number(row.sard_done_pages)||0,pct=t>.001?Math.max(0,Math.min(100,d*100/t)):0;
+-    const complete=d+.001>=t&&(st2<=.001||sd+.001>=st2);
+-    return `<div class="nx-card np-hist"><div class="np-mi-h"><div class="np-grow"><b>${h(month||'شهر سابق')}</b><small>${h(row.title||(row.plan_type==='tathbit'?'خطة التثبيت':'الخطة الذكية'))}</small></div>${NX.pill(complete?'مكتملة':'منتهية',d+.001>=t?'success':'warning')}</div>
+-      ${t>.001?`${NX.progress(pct)}<p>${row.plan_type==='tathbit'?'التثبيت':'الحفظ'}: ${plain(d)} / ${plain(t)} ص · ${plain(pct)}٪</p>`:''}${st2>.001||sd>.001?`<p>السرد: ${plain(sd)} / ${plain(st2)} ص</p>`:''}
+-      <div class="np-tiles">${tile('الحضور',String(row.present??0))}${tile('الغياب',String(row.absent??0))}${tile('الجودة',row.quality!=null?plain(row.quality)+'%':'—')}</div></div>`}).join('')}</div>`;
++    const monthRaw=String(row.period_month||'').slice(0,7),month=monthRaw?monthLabel(monthRaw):'شهر سابق';
++    const t=Number(row.target_pages)||0,d=Number(row.done_pages)||0,st2=Number(row.sard_target_pages)||0,sd=Number(row.sard_done_pages)||0,pct=t>.001?Math.max(0,Math.min(100,d*100/t)):0;
++    const complete=d+.001>=t&&(st2<=.001||sd+.001>=st2);
++    const typeAr=TYPE_AR[row.plan_type]||window.HalaqatiPlanHistoryL10n?.localizePlanType(row.plan_type)||'الحفظ';
++    const statusAr=row.status?(STATUS_AR[row.status]||window.HalaqatiPlanHistoryL10n?.localizePlanStatus(row.status)||(complete?'مكتملة':'منتهية')):(complete?'مكتملة':'منتهية');
++    return `<div class="nx-card np-hist"><div class="np-mi-h"><div class="np-grow"><b>${h(month)}</b><small>${h(row.title||(row.plan_type?`خطة ${typeAr}`:'الخطة الذكية'))}</small></div>${NX.pill(statusAr,complete||d+.001>=t?'success':'warning')}</div>
++      ${t>.001?`${NX.progress(pct)}<p>${h(typeAr)}: ${plain(d)} / ${plain(t)} ص · ${plain(pct)}٪</p>`:''}${st2>.001||sd>.001?`<p>السرد: ${plain(sd)} / ${plain(st2)} ص</p>`:''}
++      <div class="np-tiles">${tile('الحضور',String(row.present??0))}${tile('الغياب',String(row.absent??0))}${tile('الجودة',row.quality!=null?plain(row.quality)+'٪':'—')}</div></div>`}).join('')}</div>`;
+diff --git a/web-src/src/features/rc27/guardian.js b/web-src/src/features/rc27/guardian.js
+--- a/web-src/src/features/rc27/guardian.js
++++ b/web-src/src/features/rc27/guardian.js
+@@ -260,1 +260,1 @@
+-      if(hs.length)parts.push(`<div class="card"><h3>أشهر الخطة السابقة (أرشيف)</h3>${hs.slice(0,12).map(x=>`<div class="rc27-prog-row"><b>${h(String(x.period_month||'').slice(0,7))}</b> <span class="muted">${h(PLAN_AR[x.plan_type]||x.plan_type||'')}${x.title?' · '+h(x.title):''}</span><div class="muted">${x.target_pages!=null?`مقرر ${fm(x.target_pages)} ص · منجز ${fm(x.done_pages||0)} ص`:''}${x.sard_target_pages?` · سرد ${fm(x.sard_done_pages||0)}/${fm(x.sard_target_pages)}`:''}</div><div class="muted">حضور ${x.present??0} · غياب ${x.absent??0}${x.quality!=null?` · جودة ${fm(x.quality)}%`:''}</div></div>`).join('')}</div>`);
++      if(hs.length)parts.push(`<div class="card"><h3>أشهر الخطة السابقة (أرشيف)</h3>${hs.slice(0,12).map(x=>`<div class="rc27-prog-row"><b>${h(window.HalaqatiPlanHistoryL10n?.formatPlanMonthAr(x.period_month)||String(x.period_month||'').slice(0,7))}</b> <span class="muted">${h(PLAN_AR[x.plan_type]||window.HalaqatiPlanHistoryL10n?.localizePlanType(x.plan_type)||'')}${x.title?' · '+h(x.title):''}</span><div class="muted">${x.target_pages!=null?`مقرر ${fm(x.target_pages)} ص · منجز ${fm(x.done_pages||0)} ص`:''}${x.sard_target_pages?` · سرد ${fm(x.sard_done_pages||0)}/${fm(x.sard_target_pages)}`:''}</div><div class="muted">حضور ${x.present??0} · غياب ${x.absent??0}${x.quality!=null?` · جودة ${fm(x.quality)}٪`:''}</div></div>`).join('')}</div>`);
+@@ -266,1 +266,1 @@
+-        if(rows.length)parts.push(`<div class="card"><h3>المشاركة في برامج</h3>${rows.map(m=>`<div class="rc27-prog-row"><b>${h(by.get(m.halaqa_id).name)}</b> <span class="muted">${m.status==='active'?'نشط':m.status==='completed'?'أتم البرنامج':h(m.status)}</span></div>`).join('')}</div>`);
++        if(rows.length)parts.push(`<div class="card"><h3>المشاركة في برامج</h3>${rows.map(m=>`<div class="rc27-prog-row"><b>${h(by.get(m.halaqa_id).name)}</b> <span class="muted">${m.status==='active'?'نشط':m.status==='completed'?'أتم البرنامج':h(window.HalaqatiPlanHistoryL10n?.localizePlanStatus(m.status)||'غير محدد')}</span></div>`).join('')}</div>`);

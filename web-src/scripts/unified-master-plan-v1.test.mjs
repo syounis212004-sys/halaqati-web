@@ -77,3 +77,21 @@ test('F15 & DEC-01: verified core patches diff covers 403/RLS/subscription outbo
   assert.match(diff, /status===403/);
   assert.match(diff, /const base=activeExamSet\(\)/);
 });
+
+test('D04 OLED: nour-colors.css provides WCAG-verified #000000 dark-oled additive variant', () => {
+  const css = read('src/styles/nour-colors.css');
+  assert.match(css, /\[data-theme="dark-oled"\]/);
+  assert.match(css, /--nour-bg:\s*#000000/i);
+  assert.match(css, /--nour-card:\s*#0B1210/i);
+  assert.match(css, /--nour-card-elevated:\s*#13201C/i);
+});
+
+test('G02 & G06: assignRecorder rules and PlanHistoryLine l10n are wired', () => {
+  const main = read('src/main.js');
+  const rules = read('src/features/contests/assign-recorder-rules.mjs');
+  const diff = read('docs/master-plan-v1-core-patches.diff');
+  assert.match(main, /HalaqatiPlanHistoryL10n/);
+  assert.match(rules, /export function buildAssignRecorderPayload/);
+  assert.match(diff, /openAssignRecorder/);
+  assert.match(diff, /HalaqatiPlanHistoryL10n/);
+});

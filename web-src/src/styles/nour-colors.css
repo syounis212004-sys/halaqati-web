@@ -304,3 +304,63 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+ * D04 — OLED Dark Mode Additive Variant (#000000, Verified WCAG 2.1 AA/AAA)
+ * ============================================================================ */
+[data-theme="dark-oled"],
+.theme-dark-oled {
+  color-scheme: dark;
+  --nour-bg: #000000;
+  --nour-card: #0B1210;
+  --nour-card-elevated: #13201C;
+  --nour-soft: #0E1A16;
+  --nour-border: #264037;                /* Decorative divider only */
+  --nour-border-strong: #5A8978;         /* 5.28:1 bg / 4.77:1 card / 4.22:1 elev */
+
+  --nour-ink: #ECF3EF;
+  --nour-hero: #0B241D;
+  --nour-hero-deep: #051410;
+
+  --nour-text: #ECF3EF;                  /* 18.63:1 bg / 16.81:1 card / 14.89:1 elev */
+  --nour-text-muted: #A9BDB4;            /* 10.63:1 bg / 9.59:1 card / 8.49:1 elev */
+  --nour-text-subtle: #8EA59B;           /* 8.01:1 bg / 7.22:1 card / 6.40:1 elev */
+  --nour-header-bg: #0B241D;
+  --nour-header-deep: #051410;
+  --nour-header-text: #F2F7F4;           /* 15.09:1 on header */
+
+  --nour-gold: #C7A765;                  /* Decorative only (D03) */
+  --nour-gold-soft: #241D10;
+  --nour-gold-ink: #E2C27D;              /* 12.25:1 bg / 11.05:1 card / 9.79:1 elev */
+  --nour-focus: #E2C27D;                 /* 12.25:1 bg / 11.05:1 card / 9.79:1 elev */
+
+  --nour-success-fg: #6EE0A8;            /* 9.54:1 on success-bg */
+  --nour-success-bg: #0C291D;
+  --nour-warning-fg: #F5C469;            /* 9.96:1 on warning-bg */
+  --nour-warning-bg: #2B1F0B;
+  --nour-error-fg: #F88E86;              /* 7.64:1 on error-bg (AAA) */
+  --nour-error-bg: #2E1111;
+
+  --nour-input-bg: #070D0B;
+  --nour-input-border: #5A8978;          /* 4.93:1 on input-bg / 4.77:1 card */
+  --nour-input-disabled-bg: #111A17;
+  --nour-input-disabled-fg: #7C9188;     /* 5.29:1 on disabled-bg (AA) */
+  --nour-input-disabled-border: #22342D;
+
+  --nour-pattern-alpha-subtle: 0.04;
+  --nour-pattern-alpha-card: 0.08;
+  --nour-pattern-alpha-hero: 0.10;
+  --nour-pattern-alpha-banner: 0.12;
+  --nour-pattern-alpha-modal: 0.05;
+
+  --primary: var(--nour-hero);
+}
+
+[data-theme="dark-oled"] .nour-pattern-subtle::before,
+.theme-dark-oled .nour-pattern-subtle::before,
+[data-theme="dark-oled"] .nour-dialog-ornament,
+.theme-dark-oled .nour-dialog-ornament,
+[data-theme="dark-oled"] .nour-lattice-strip,
+.theme-dark-oled .nour-lattice-strip {
+  background-image: var(--nour-girih-8-gold);
+}
