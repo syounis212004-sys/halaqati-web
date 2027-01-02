@@ -51,12 +51,20 @@ test('G04: SuraOrnament in dk-render.mjs remains 1:1 untouched', () => {
   assert.ok(dk.length > 0);
 });
 
-test('DEC-05: org_attention_summary SQL RPC migration exists with SECURITY DEFINER', () => {
+test('DEC-05 (P0): org_attention_summary uses SECURITY INVOKER, explicit NULL/role guards, least privilege, and has org-isolation SQL test', () => {
   const sql = read('supabase/migrations/20270102_dec05_org_attention_summary.sql');
+  const sqlTest = read('supabase/tests/org_attention_summary.test.sql');
   assert.match(sql, /create or replace function public\.org_attention_summary/i);
-  assert.match(sql, /security definer/i);
-  assert.match(sql, /set search_path = public/i);
-  assert.match(sql, /grant execute on function public\.org_attention_summary/i);
+  assert.match(sql, /security invoker/i);
+  assert.doesNotMatch(sql, /security definer/i);
+  assert.match(sql, /set search_path = public,\s*pg_temp/i);
+  assert.match(sql, /if v_uid is null then/i);
+  assert.match(sql, /if v_role is null or v_role not in/i);
+  assert.match(sql, /revoke all on function public\.org_attention_summary\(date\) from public,\s*anon/i);
+  assert.match(sql, /grant execute on function public\.org_attention_summary\(date\) to authenticated/i);
+  assert.match(sqlTest, /T4 FAIL: Org A admin/);
+  assert.match(sqlTest, /T5 FAIL: Org B admin/);
+  assert.match(sqlTest, /T6 FAIL: Teacher A1/);
 });
 
 test('G13: ui-bus.mjs exports emitUiMount & onUiMount', async () => {
@@ -78,8 +86,9 @@ test('F15 & DEC-01: verified core patches diff covers 403/RLS/subscription outbo
   assert.match(diff, /const base=activeExamSet\(\)/);
 });
 
-test('D04 OLED: nour-colors.css provides WCAG-verified #000000 dark-oled additive variant', () => {
+test('D04 OLED: nour-colors.css keeps #0B1512 as default dark and provides #000000 dark-oled additive variant', () => {
   const css = read('src/styles/nour-colors.css');
+  assert.match(css, /\[data-theme="dark"\][\s\S]*--nour-bg:\s*#0B1512/i);
   assert.match(css, /\[data-theme="dark-oled"\]/);
   assert.match(css, /--nour-bg:\s*#000000/i);
   assert.match(css, /--nour-card:\s*#0B1210/i);
