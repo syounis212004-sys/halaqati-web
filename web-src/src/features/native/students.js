@@ -293,6 +293,9 @@
   };
   NSS.archive=id=>{
     const st=findStudent(id);if(!st)return;
+    if(online()&&window.HalaqatiP2UI&&typeof window.HalaqatiP2UI.openLifecycleDialog==='function'){
+      return window.HalaqatiP2UI.openLifecycleDialog(id);
+    }
     const back=st.status==='withdrawn';
     NX.confirm(back?'استعادة الطالب':'أرشفة الطالب',back?'سيعود الطالب إلى قائمة الطلاب الحاليين مع بقاء سجله كاملًا.':'سيُنقل الطالب إلى المنسحبين / الأرشيف دون حذف الجلسات أو التسميعات أو التقارير.',back?'استعادة':'أرشفة',async()=>{
       try{
@@ -413,9 +416,23 @@
     out+=NX.card(`<div class="nx-t-title-m ns-b">تعديل سريع</div>${NX.chips([['general_hifz','الحفظ العام'],['tathbit','التثبيت']].map(([k,l])=>({label:l,selected:D.track===k,check:false,onclick:`NSS.quick('track','${k}')`})),{wrap:true})}${NX.chips([['active','نشط'],['inactive','غير نشط'],['suspended','موقوف'],['withdrawn','منسحب']].map(([k,l])=>({label:l,selected:D.status===k,check:false,onclick:`NSS.quick('status','${k}')`})),{wrap:true})}${NX.btn(D.saving?'جاري الحفظ…':D.online?'حفظ التعديل':'حفظ محليًا',{full:true,disabled:D.saving,onclick:'NSS.quickSave()'})}`,{cls:'ns-ecard ns-stack'});
     return `<div class="ns-dstack">${out}</div>`;
   }
-  NSS.quick=(k,v)=>{if(!S.det)return;S.det[k]=v;paintDetail()};
+  NSS.quick=(k,v)=>{
+    if(!S.det)return;
+    if(k==='track'&&v==='tathbit'){
+      const st=findStudent(S.det.id);
+      if(st&&st.track_code!=='tathbit'&&window.HalaqatiP2UI&&typeof window.HalaqatiP2UI.openKhatmApproval==='function'){
+        return window.HalaqatiP2UI.openKhatmApproval(S.det.id);
+      }
+    }
+    S.det[k]=v;paintDetail();
+  };
   NSS.quickSave=async()=>{
-    const D=S.det;if(!D||D.saving)return;D.saving=true;paintDetail();
+    const D=S.det;if(!D||D.saving)return;
+    const stCheck=findStudent(D.id);
+    if(D.track==='tathbit'&&stCheck&&stCheck.track_code!=='tathbit'&&window.HalaqatiP2UI&&typeof window.HalaqatiP2UI.openKhatmApproval==='function'){
+      return window.HalaqatiP2UI.openKhatmApproval(D.id);
+    }
+    D.saving=true;paintDetail();
     try{
       const st=findStudent(D.id),patch={track_code:D.track,status:D.status};
       if(D.status==='withdrawn'&&st.status!=='withdrawn'){patch.withdrawn_at=new Date().toISOString();patch.withdrawn_by=state.user&&state.user.id}
@@ -461,6 +478,7 @@
   document.addEventListener('click',e=>{document.querySelectorAll('.ns-ga-list:not([hidden])').forEach(l=>{if(!l.parentElement.contains(e.target))l.hidden=true})});
 
   NSS.guardianLink=async sid=>{
+    if(window.NGM&&typeof window.NGM.gl==='function')return window.NGM.gl(sid);
     const list=masterStudents().filter(s=>s.status!=='withdrawn');if(!list.length)return;
     S.gl={sid:sid||list[0].id,account:state.user?.id,rows:[],loading:true,err:null};paintGL(list);await NSS.glStudent(S.gl.sid);
   };
@@ -570,7 +588,8 @@
     const name=E.name.trim(),hid=E.hid,id=E.id,fail=m=>{E.err=m;paintEditor()};
     if(name.length<2)return fail('اسم الطالب مطلوب');if(!hid)return fail('اختر الحلقة');
     const dup=activeStudents().find(x=>x.id!==id&&x.halaqa_id===hid&&normalizeNameJs(x.full_name)===normalizeNameJs(name));if(dup)return fail(`الطالب مكرر: «${dup.full_name}» مسجل بالفعل في هذه الحلقة.`);
-    const nid=E.nid.trim(),dupId=nid&&activeStudents().find(x=>x.id!==id&&x.halaqa_id===hid&&x.national_id===nid);if(dupId)return fail(`رقم الهوية مستخدم للطالب «${dupId.full_name}».`);
+    const normNid=v=>window.HalaqatiPhase1?.normalizeNationalId?window.HalaqatiPhase1.normalizeNationalId(v):String(v||'').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/\s+/g,'');
+    const nid=normNid(E.nid),dupId=nid&&activeStudents().find(x=>x.id!==id&&x.halaqa_id===hid&&normNid(x.national_id)===nid);if(dupId)return fail(`رقم الهوية مستخدم للطالب «${dupId.full_name}».`);
     E.saving=true;E.err=null;paintEditor();
     try{
       const old=id?findStudent(id):null,stableId=id||offlineUuid();let photoPath=keepStudentPhoto(old),photoDeferred=false;

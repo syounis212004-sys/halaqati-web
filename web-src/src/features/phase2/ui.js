@@ -160,7 +160,7 @@
   /* -------------------------------------------------------------------
      2) Student Lifecycle Dialog (rc_student_status_change_v1)
      ------------------------------------------------------------------- */
-  const LC = { student: null, status: 'active', saving: false, err: '' };
+  const LC = { student: null, status: 'active', saving: false, err: '', eligiblePlans: [], pausedCount: 0, resumePlanId: '' };
   const LC_OPTS = [
     ['active', 'نشط', 'يظهر في الحضور اليومي والتقارير'],
     ['inactive', 'غير نشط', 'إيقاف مؤقت للخطط النشطة دون حذف التاريخ'],
@@ -168,23 +168,65 @@
     ['withdrawn', 'منسحب', 'أرشفة الطالب مع حفظ التقارير والتسميعات'],
   ];
 
+  function loadStudentLifecyclePlans(st) {
+    const allPlans = state.smartPlans || state.plans || [];
+    const mine = (Array.isArray(allPlans) ? allPlans : []).filter((p) => p && String(p.student_id) === String(st.id));
+    const paused = mine.filter((p) => p.status === 'paused');
+    const todayDate = todayIso();
+    const track = st.track_code === 'sard' ? 'general_hifz' : (st.track_code || 'general_hifz');
+    const eligible = paused.filter((p) => P2.canResumePlan({
+      status: p.status,
+      marker: p.student_status_paused_at || p.settings?.student_status_paused_at || '',
+      endDate: p.end_date ? String(p.end_date).slice(0, 10) : '',
+      todayDate,
+      sameScope: p.scope_type === 'student' && String(p.student_id) === String(st.id) && String(p.halaqa_id) === String(st.halaqa_id),
+      legacy: Boolean(p.legacy),
+      frozen: Boolean(p.frozen_at || p.frozenAt),
+      planType: p.plan_type,
+      track,
+    }));
+    return { pausedCount: paused.length, eligiblePlans: eligible };
+  }
+
   function openLifecycleDialog(studentId) {
     const st = findStudent(studentId);
     if (!st) return say('الطالب غير موجود');
+    const { pausedCount, eligiblePlans } = loadStudentLifecyclePlans(st);
     LC.student = st;
     LC.status = st.status || 'active';
     LC.saving = false;
     LC.err = '';
+    LC.pausedCount = pausedCount;
+    LC.eligiblePlans = eligiblePlans;
+    LC.resumePlanId = '';
     paintLifecycleDlg();
   }
 
   function paintLifecycleDlg() {
     const st = LC.student || {};
+    const reactivating = (st.status || 'active') !== 'active' && LC.status === 'active';
+    let resumeHtml = '';
+    if (reactivating) {
+      if (LC.eligiblePlans.length) {
+        resumeHtml = `<div class="p2-stack" role="radiogroup" aria-label="استئناف الخطة عند إعادة التفعيل">
+          <small class="p2-note">توجد خطط متوقفة مؤهلة للاستئناف:</small>
+          <label class="p2-check"><input type="radio" name="p2LcResume" value="" ${!LC.resumePlanId ? 'checked' : ''} onchange="HalaqatiP2UI.lcResume('')"><span>إنشاء خطة جديدة لاحقًا</span></label>
+          ${LC.eligiblePlans.map((p) => {
+            const label = p.title || p.plan_type || 'خطة موقوفة';
+            const end = p.end_date ? String(p.end_date).slice(0, 10) : '';
+            return `<label class="p2-check"><input type="radio" name="p2LcResume" value="${h(p.id)}" ${LC.resumePlanId === p.id ? 'checked' : ''} onchange="HalaqatiP2UI.lcResume('${h(p.id)}')"><span>استئناف: <b>${h(label)}</b>${end ? ` (حتى ${h(end)})` : ''}</span></label>`;
+          }).join('')}
+        </div>`;
+      } else if (LC.pausedCount > 0) {
+        resumeHtml = NX.notice('توجد خطط متوقفة سابقًا ولكن لا توجد خطة مؤهلة للاستئناف (منتهية الصلاحية أو غير مطابقة للنطاق/المسار). يمكنك إعادة تفعيل الطالب وإنشاء خطة جديدة لاحقًا.', 'warning');
+      }
+    }
     const body = `<div class="p2-stack">
       <p class="p2-note">تغيير حالة الطالب <b>${h(st.full_name || '')}</b> يتم عبر عقد الخادم الآمن <code>rc_student_status_change_v1</code> مع حفظ التاريخ كاملًا.</p>
       <div class="p2-stack">${LC_OPTS.map(([val, label, desc]) =>
         `<button type="button" class="p2-preset-card ${LC.status === val ? 'is-active' : ''}" onclick="HalaqatiP2UI.lcPick('${val}')"><b>${label}</b><small>${desc}</small></button>`
       ).join('')}</div>
+      ${resumeHtml}
       ${LC.err ? NX.notice(h(LC.err), 'danger') : ''}
     </div>`;
     NX.dialog('p2LifecycleDlg', 'دورة حياة الطالب', body, {
@@ -213,11 +255,28 @@
           expectedAt = fresh.data.updated_at;
           st.updated_at = expectedAt;
         }
+        let resumePlanId = null;
+        let expectedPlanUpdatedAt = null;
+        if (LC.status === 'active' && LC.resumePlanId) {
+          const plan = LC.eligiblePlans.find((p) => String(p.id) === String(LC.resumePlanId));
+          if (!plan) throw new Error('الخطة المختارة لم تعد مؤهلة للاستئناف');
+          let planUpdatedAt = plan.updated_at || null;
+          if (!planUpdatedAt) {
+            const fp = await db.from('smart_plans').select('updated_at').eq('id', plan.id).single();
+            if (fp.error || !fp.data?.updated_at) throw fp.error || new Error('تعذر التحقق من تاريخ آخر تحديث للخطة');
+            planUpdatedAt = fp.data.updated_at;
+            plan.updated_at = planUpdatedAt;
+          }
+          resumePlanId = plan.id;
+          expectedPlanUpdatedAt = planUpdatedAt;
+        }
         const args = P2.buildStatusChangeRpcArgs({
           requestId: makeUuid(),
           studentId: st.id,
           expectedUpdatedAt: expectedAt,
           status: LC.status,
+          resumePlanId,
+          expectedPlanUpdatedAt,
         });
         const r = await db.rpc('rc_student_status_change_v1', args);
         if (r.error) throw r.error;
@@ -287,10 +346,15 @@
   async function qcSave() {
     const st = QC.student;
     if (!st || QC.saving) return;
-    const nid = P1?.normalizeNationalId ? P1.normalizeNationalId(QC.draft.national_id) : String(QC.draft.national_id || '').trim();
+    const nid = P1?.normalizeNationalId ? P1.normalizeNationalId(QC.draft.national_id) : String(QC.draft.national_id || '').replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/\s+/g, '');
+    if (nid && !/^[0-9]{5,20}$/.test(nid)) {
+      QC.err = 'رقم الهوية يجب أن يتكون من 5 إلى 20 رقمًا';
+      return paintQuickCompletionDlg();
+    }
     const dob = String(QC.draft.date_of_birth || '').trim();
-    if (dob && !P2.isStrictIsoDate(dob)) {
-      QC.err = 'صيغة تاريخ الميلاد غير صالحة (YYYY-MM-DD)';
+    const validDob = P2.isPastOrTodayIsoDate ? P2.isPastOrTodayIsoDate(dob, todayIso()) : (P2.isStrictIsoDate(dob) && dob <= todayIso());
+    if (dob && !validDob) {
+      QC.err = 'تاريخ الميلاد غير صالح أو في المستقبل (YYYY-MM-DD)';
       return paintQuickCompletionDlg();
     }
     if (!online()) {
@@ -413,20 +477,32 @@
     KH.err = '';
     paintKhatmDlg();
     try {
-      const args = P2.buildKhatmApprovalRpcArgs({
-        studentId: KH.student.id,
-        requestId: KH.requestId,
-        expectedTrack: KH.student.track_code || 'general_hifz',
-        startSurah: KH.surah,
-        startAyah: KH.ayah,
-        route: KH.route,
-        targetPages: KH.targetPages,
-        continuous: KH.continuous,
-        reason: KH.reason,
-        weekdays: KH.weekdays,
-        deferConfiguration: KH.defer,
-      });
-      const r = await db.rpc('rc_stability_approve_khatm', args);
+      let r;
+      if (KH.defer) {
+        if ((KH.student.track_code || 'general_hifz') !== 'general_hifz') {
+          throw new Error('تغير مسار الطالب؛ حدّث البيانات');
+        }
+        r = await db.rpc('rc_stability_approve_khatm_transition', {
+          p_student_id: KH.student.id,
+          p_request_id: KH.requestId,
+          p_reason: String(KH.reason ?? '').trim(),
+        });
+      } else {
+        const args = P2.buildKhatmApprovalRpcArgs({
+          studentId: KH.student.id,
+          requestId: KH.requestId,
+          expectedTrack: KH.student.track_code || 'general_hifz',
+          startSurah: KH.surah,
+          startAyah: KH.ayah,
+          route: KH.route,
+          targetPages: KH.targetPages,
+          continuous: KH.continuous,
+          reason: KH.reason,
+          weekdays: KH.weekdays,
+          deferConfiguration: false,
+        });
+        r = await db.rpc('rc_stability_approve_khatm', args);
+      }
       if (r.error) throw r.error;
       if (r.data && r.data.ok === false) throw new Error(r.data.error || 'تعذر اعتماد الختم');
       NX.closeDialog('p2KhatmDlg');
@@ -443,6 +519,13 @@
   /* -------------------------------------------------------------------
      5) Smart Plan Quick Presets Modal
      ------------------------------------------------------------------- */
+  const PRESET_ACTIVITY_MAP = { hifz: 'new_hifz', review: 'review_near', sard: 'sard' };
+  const PRESET_ACTIVITY_ITEMS = [
+    ['new_hifz', 'حفظ جديد'],
+    ['review_near', 'مراجعة قريبة'],
+    ['sard', 'سرد'],
+  ];
+
   function openQuickPlanPresets(studentId) {
     const cards = P2.SMART_PLAN_QUICK_PRESETS.map((p) =>
       `<button type="button" class="p2-preset-card" onclick="HalaqatiP2UI.pickPreset('${h(studentId || '')}','${p.id}')"><b>${h(p.label)}</b><small>${h(p.subtitle)}</small></button>`
@@ -451,6 +534,50 @@
       cls: 'nx-small-dlg',
       footer: NX.btn('إغلاق', { kind: 'text', onclick: "NX.closeDialog('p2PresetDlg')" }),
     });
+  }
+
+  function applyPresetActivitiesToForm(preset) {
+    const form = document.getElementById('smartPlanForm');
+    if (!form) return;
+    const desired = new Set((preset.enabledActivities || []).map((a) => PRESET_ACTIVITY_MAP[a] || a));
+    let box = document.getElementById('p2PresetActivities');
+    if (!box) {
+      box = document.createElement('section');
+      box.id = 'p2PresetActivities';
+      box.className = 'np-es';
+      box.innerHTML = `<h4>الأنشطة المفعّلة في القالب</h4>
+        <input type="hidden" id="spEnabledActivities" name="enabled_activities" value="">
+        <div class="p2-days">${PRESET_ACTIVITY_ITEMS.map(([val, lbl]) =>
+          `<label class="p2-check"><input type="checkbox" data-p2-act="${val}" value="${val}"><span>${lbl}</span></label>`
+        ).join('')}</div>
+        <small class="p2-note" id="p2PresetActNote"></small>`;
+      const titleField = document.getElementById('spTitle')?.closest('label');
+      if (titleField) titleField.after(box);
+      else form.querySelector('.nx-dlg-content')?.prepend(box);
+      box.addEventListener('change', syncPresetActivitiesState);
+    }
+    box.querySelectorAll('input[data-p2-act]').forEach((cb) => {
+      cb.checked = desired.has(cb.dataset.p2Act);
+    });
+    box.dataset.presetId = preset.id;
+    syncPresetActivitiesState();
+  }
+
+  function syncPresetActivitiesState() {
+    const box = document.getElementById('p2PresetActivities');
+    if (!box) return;
+    const active = [...box.querySelectorAll('input[data-p2-act]:checked')].map((cb) => cb.dataset.p2Act);
+    const hidden = document.getElementById('spEnabledActivities');
+    if (hidden) hidden.value = active.join(',');
+    const form = document.getElementById('smartPlanForm');
+    if (form) form.dataset.p2EnabledActivities = active.join(',');
+    const note = document.getElementById('p2PresetActNote');
+    if (note) {
+      const labels = active.map((k) => PRESET_ACTIVITY_ITEMS.find(([v]) => v === k)?.[1] || k);
+      note.textContent = labels.length ? `الأنشطة المفعّلة: ${labels.join(' + ')}` : 'اختر نشاطًا واحدًا على الأقل.';
+    }
+    const sardFields = document.getElementById('spSardWeekFields');
+    if (sardFields) sardFields.classList.toggle('hidden', !active.includes('sard'));
   }
 
   async function pickPreset(studentId, presetId) {
@@ -465,7 +592,9 @@
       typeEl.dispatchEvent(new Event('change', { bubbles: true }));
     }
     const titleEl = document.getElementById('spTitle');
-    if (titleEl && !titleEl.value.trim()) titleEl.value = preset.label;
+    const presetLabels = new Set(P2.SMART_PLAN_QUICK_PRESETS.map((x) => x.label));
+    if (titleEl && (!titleEl.value.trim() || presetLabels.has(titleEl.value.trim()))) titleEl.value = preset.label;
+    applyPresetActivitiesToForm(preset);
   }
 
   /* -------------------------------------------------------------------
@@ -559,6 +688,40 @@
     });
   }
 
+  function applyRecitationStep(body, bar, step) {
+    const st = Number(step) === 1 ? 1 : 0;
+    bar.dataset.activeStep = String(st);
+    const numEl = bar.querySelector('[data-p2-step-num]');
+    if (numEl) numEl.textContent = st === 0 ? '1/2' : '2/2';
+    const fillEl = bar.querySelector('[data-p2-step-fill]');
+    if (fillEl) fillEl.style.transform = st === 0 ? 'scaleX(0.5)' : 'scaleX(1)';
+    bar.querySelectorAll('[data-p2-step]').forEach((x) => {
+      const on = Number(x.dataset.p2Step) === st;
+      x.classList.toggle('is-on', on);
+      x.setAttribute('aria-pressed', String(on));
+    });
+    const targets = [...body.children].filter((el) =>
+      el !== bar && !el.classList.contains('nr-dlg-sub') && !el.classList.contains('nx-notice')
+    );
+    let firstActive = null;
+    targets.forEach((el) => {
+      const isStep0 = el.matches('.nr-lab, .nr-types, .nr-range');
+      const isStep1 = el.matches('.nr-cnt-row, .nr-tilawah, .nr-eval, #nrEval') || Boolean(el.querySelector?.('#nrRecNote, textarea'));
+      if (!isStep0 && !isStep1) return;
+      const active = (st === 0 && isStep0) || (st === 1 && isStep1);
+      el.dataset.p2StepGroup = isStep0 ? '0' : '1';
+      el.dataset.p2StepActive = String(active);
+      el.style.opacity = active ? '' : '0.52';
+      el.style.outline = active ? '1px solid var(--p2-emerald, #0f766e)' : '';
+      el.style.outlineOffset = active ? '4px' : '';
+      if (active && !firstActive) firstActive = el;
+    });
+    if (firstActive && typeof firstActive.scrollIntoView === 'function') {
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      try { firstActive.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' }); } catch (_e) {}
+    }
+  }
+
   function enhanceRecitationDialog() {
     document.querySelectorAll('.nr-rec-dlg, #nrRecDlg, #recDlg, .nx-dlg').forEach((dlg) => {
       const title = dlg.querySelector('h2,h3,.nx-dlg-title')?.textContent || '';
@@ -573,20 +736,16 @@
       bar.className = 'p2-step-bar';
       bar.innerHTML = `<div class="p2-step-row"><span>خطوات التسميع</span><span data-p2-step-num>1/2</span></div>
         <div class="p2-progress"><i data-p2-step-fill style="transform:scaleX(0.5)"></i></div>
-        <div class="p2-step-pills">
-          <button type="button" class="p2-step-pill is-on" data-p2-step="0">1. المقرر</button>
-          <button type="button" class="p2-step-pill" data-p2-step="1">2. التقييم والاعتماد</button>
+        <div class="p2-step-pills" role="group" aria-label="الانتقال بين خطوات التسميع">
+          <button type="button" class="p2-step-pill is-on" aria-pressed="true" data-p2-step="0">1. المقرر</button>
+          <button type="button" class="p2-step-pill" aria-pressed="false" data-p2-step="1">2. التقييم والاعتماد</button>
         </div>
         <small class="p2-note">${h(recHint)}</small>`;
       bar.querySelectorAll('[data-p2-step]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const st = Number(btn.dataset.p2Step);
-          bar.querySelector('[data-p2-step-num]').textContent = st === 0 ? '1/2' : '2/2';
-          bar.querySelector('[data-p2-step-fill]').style.transform = st === 0 ? 'scaleX(0.5)' : 'scaleX(1)';
-          bar.querySelectorAll('[data-p2-step]').forEach((x) => x.classList.toggle('is-on', Number(x.dataset.p2Step) === st));
-        });
+        btn.addEventListener('click', () => applyRecitationStep(body, bar, btn.dataset.p2Step));
       });
       body.prepend(bar);
+      applyRecitationStep(body, bar, 0);
     });
   }
 
@@ -648,11 +807,6 @@
   if (document.body) mo.observe(document.body, { childList: true, subtree: true });
   else document.addEventListener('DOMContentLoaded', () => mo.observe(document.body, { childList: true, subtree: true }));
 
-  document.addEventListener('dblclick', (e) => {
-    const w = e.target?.closest?.('.hm-word[data-wid]');
-    if (w) showWordLens(w);
-  });
-
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && lensEl) {
       e.stopPropagation();
@@ -667,7 +821,8 @@
     sjApprove,
     sjRevoke,
     openLifecycleDialog,
-    lcPick(status) { LC.status = status; LC.err = ''; paintLifecycleDlg(); },
+    lcPick(status) { LC.status = status; LC.err = ''; if (status !== 'active') LC.resumePlanId = ''; paintLifecycleDlg(); },
+    lcResume(planId) { LC.resumePlanId = planId || ''; },
     lcSave,
     openQuickCompletion,
     qcSet(k, v) { QC.draft[k] = v; },

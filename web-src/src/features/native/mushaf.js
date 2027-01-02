@@ -23,7 +23,8 @@
   function mount(container, opts) {
     if (!container || !opts || !opts.session) return null;
     var session = opts.session, loader = opts.loader || sharedLoader;
-    var ui = { tool: 'tap', type: 'mistake', data: null, lines: null, loading: false, error: null, token: 0, drag: null, pressTimer: 0, focusId: null, dead: false, raf: 0, engine: 'qcf', dkOff: false };
+    var ui = { tool: 'tap', type: 'mistake', data: null, lines: null, loading: false, error: null, token: 0, drag: null, pressTimer: 0, outsideTimer: 0, focusId: null, dead: false, raf: 0, engine: 'qcf', dkOff: false };
+    var tilawahPast = [], tilawahFuture = [], outsideAt = 0, MAX_TW_UNDO = 50, MAJOR_CATS = ['word', 'letter', 'harakah'], LONG_PRESS_MS = 320;
 
     container.innerHTML =
       '<div class="hm-mushaf-root" dir="rtl">' +
@@ -62,12 +63,119 @@
       '</div>';
 
     var $ = function (sel) { return container.querySelector(sel); };
-    if(opts.tilawah){const types=$('.hm-types');types.hidden=true;const label=document.createElement('label');label.className='hm-tilawah-category';label.textContent='نوع علامة التلاوة ';const select=document.createElement('select');select.setAttribute('aria-label','نوع علامة التلاوة');Object.entries(opts.tilawah.categories).forEach(function(pair){const o=document.createElement('option');o.value=pair[0];o.textContent=pair[1];select.appendChild(o)});label.appendChild(select);types.before(label);ui.tilawahCategory=select.value;select.addEventListener('change',function(){ui.tilawahCategory=select.value});$('[data-act="undo"]').hidden=true;$('[data-act="redo"]').hidden=true;}
+    if (opts.tilawah) {
+      $('.hm-mushaf-root').classList.add('is-tilawah');
+      var types = $('.hm-types'); types.hidden = true;
+      var chips = document.createElement('div');
+      chips.className = 'hm-tw-cats';
+      chips.setAttribute('role', 'group');
+      chips.setAttribute('aria-label', 'تصنيفات أخطاء التلاوة الرئيسية');
+      MAJOR_CATS.forEach(function (cat) {
+        if (!Object.hasOwn(opts.tilawah.categories, cat)) return;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'hm-tw-chip is-' + cat;
+        b.setAttribute('data-tw-cat', cat);
+        b.setAttribute('aria-pressed', 'false');
+        b.innerHTML = '<span class="hm-tw-dot" aria-hidden="true"></span><span data-tw-label="' + cat + '">' + H(opts.tilawah.categories[cat]) + ' · ٠</span>';
+        chips.appendChild(b);
+      });
+      var label = document.createElement('label');
+      label.className = 'hm-tilawah-category';
+      label.dataset.p2TilawahReady = '1';
+      label.textContent = 'نوع علامة التلاوة ';
+      var select = document.createElement('select');
+      select.setAttribute('aria-label', 'نوع علامة التلاوة');
+      Object.entries(opts.tilawah.categories).forEach(function (pair) {
+        var o = document.createElement('option');
+        o.value = pair[0];
+        o.textContent = pair[1];
+        select.appendChild(o);
+      });
+      label.appendChild(select);
+      types.before(chips);
+      types.before(label);
+      ui.tilawahCategory = select.value;
+      var selectTilawahCat = function (cat) {
+        if (!cat || !Object.hasOwn(opts.tilawah.categories, cat)) return;
+        ui.tilawahCategory = cat;
+        if (select.value !== cat) select.value = cat;
+        if (ui.tool === 'erase') setTool('tap');
+        else updateHud();
+      };
+      select.addEventListener('change', function () { selectTilawahCat(select.value); });
+      chips.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-tw-cat]');
+        if (b) selectTilawahCat(b.getAttribute('data-tw-cat'));
+      });
+      var tapLbl = $('[data-tool="tap"] span'), hlLbl = $('[data-tool="highlight"] span'), erLbl = $('[data-tool="erase"] span');
+      if (tapLbl) tapLbl.textContent = 'لمس';
+      if (hlLbl) hlLbl.textContent = 'نطاق';
+      if (erLbl) erLbl.textContent = 'محو';
+      var hint = document.createElement('small');
+      hint.className = 'hm-tw-hint';
+      hint.textContent = 'المس لإضافة أو إزالة العلامة · مطولًا للتكرار والتفاصيل';
+      $('.hm-bottom').appendChild(hint);
+    }
     $('[data-act="close"]').hidden = !(typeof opts.onClose === 'function' || container.closest('dialog'));
     var linesEl = $('[data-lines]'), pageEl = $('.hm-page'), liveEl = $('[data-live]'), countEl = $('[data-pagecount]'), creditEl = $('[data-credit]');
 
     function curRange() { try { return (opts.getRange && opts.getRange()) || null; } catch (_e) { return null; } }
     function rangeStartPage() { var r = curRange(); if (!r) return null; if (r.startSurah) return S.resolvePageForAyah(r.startSurah, r.startAyah || 1); return r.startPage ? S.clampPage(Math.min(+r.startPage, +(r.endPage || r.startPage))) : null; }
+    function wordAllowed(id, page) {
+      var r = curRange();
+      if (!r) return true;
+      var parsed = S.parseWordId(id);
+      if (!parsed) return false;
+      var useRange = r.startSurah || (r.selectedSurahs && r.selectedSurahs.length) ? r : Object.assign({}, r, { page: page || session.getState().page });
+      return S.isAyahInRange(parsed.surah, parsed.ayah, useRange);
+    }
+    function showOutsideMsg() {
+      var now = Date.now();
+      if (now - outsideAt < 1400) return;
+      outsideAt = now;
+      var msg = opts.tilawah ? 'اختر كلمة ضمن نطاق القراءة' : 'الموضع خارج المقرر';
+      liveEl.textContent = msg;
+      var scoreEl = $('[data-score]');
+      if (scoreEl) {
+        var note = scoreEl.querySelector('.hm-outside-msg');
+        if (!note) {
+          note = document.createElement('small');
+          note.className = 'hm-outside-msg';
+          note.setAttribute('role', 'status');
+          scoreEl.appendChild(note);
+        }
+        note.textContent = msg;
+        clearTimeout(ui.outsideTimer);
+        ui.outsideTimer = setTimeout(function () { if (note && note.parentNode) note.remove(); }, 1800);
+      }
+    }
+    function cloneRows(rows) {
+      try { return JSON.parse(JSON.stringify(rows || [])); }
+      catch (_e) { return (rows || []).map(function (m) { return m && typeof m === 'object' ? Object.assign({}, m) : m; }); }
+    }
+    function runTilawah(fn) {
+      if (!opts.tilawah) return false;
+      var before = cloneRows(opts.tilawah.rows());
+      var ok = fn();
+      if (ok) {
+        var after = opts.tilawah.rows();
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+          tilawahPast.push(before);
+          if (tilawahPast.length > MAX_TW_UNDO) tilawahPast.shift();
+          tilawahFuture = [];
+        }
+      }
+      return ok;
+    }
+    function tilawahCount(rows, cat) {
+      var sum = 0;
+      for (var i = 0; i < (rows || []).length; i++) {
+        var m = rows[i];
+        if (m && m.category === cat) sum += Number.isInteger(m.occurrences) && m.occurrences > 0 ? m.occurrences : 1;
+      }
+      return sum;
+    }
     function counters() {
       var c = session.getCounts().total, ext = opts.getCounters ? opts.getCounters() : null;
       return ext ? { mistakes: ext.mistakes, prompts: ext.prompts, marked: c } : { mistakes: c.mistakes, prompts: c.prompts, marked: c };
@@ -80,13 +188,24 @@
       container.querySelector('[data-count="prompts"]').textContent = digits(c.prompts);
       container.querySelectorAll('[data-type]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-type') === ui.type)); });
       container.querySelectorAll('[data-tool]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-tool') === ui.tool)); });
-      $('[data-act="undo"]').disabled = !session.canUndo(); $('[data-act="redo"]').disabled = !session.canRedo();
+      $('[data-act="undo"]').disabled = opts.tilawah ? (!tilawahPast.length || typeof opts.tilawah.setRows !== 'function') : !session.canUndo();
+      $('[data-act="redo"]').disabled = opts.tilawah ? (!tilawahFuture.length || typeof opts.tilawah.setRows !== 'function') : !session.canRedo();
       $('[data-act="prev"]').disabled = page <= 1; $('[data-act="next"]').disabled = page >= 604;
       var jump = $('[data-act="range"]'); jump.hidden = !(start && start !== page);
       countEl.textContent = digits(page);
       if (J) { var bm = $('[data-act="bookmark"]'), on = marks.indexOf(page) >= 0; bm.setAttribute('aria-pressed', String(on)); bm.setAttribute('aria-label', on ? 'إزالة العلامة المرجعية' : 'إضافة علامة مرجعية'); bm.firstChild.textContent = on ? '★' : '☆'; }
       var v = opts.getV6 ? opts.getV6() : null, html;
-      if(opts.tilawah){$('[data-score]').textContent='علامات التلاوة: '+opts.tilawah.rows().length+' · اختر التصنيف ثم علّم الكلمة؛ التصحيح من سجل العلامات.';return;}
+      if (opts.tilawah) {
+        var rows = opts.tilawah.rows();
+        container.querySelectorAll('[data-tw-cat]').forEach(function (b) {
+          var cat = b.getAttribute('data-tw-cat');
+          b.setAttribute('aria-pressed', String(ui.tilawahCategory === cat && ui.tool !== 'erase'));
+          var lbl = b.querySelector('[data-tw-label]');
+          if (lbl) lbl.textContent = (opts.tilawah.categories[cat] || cat) + ' · ' + digits(tilawahCount(rows, cat));
+        });
+        $('[data-score]').textContent = 'علامات التلاوة: ' + digits(rows.length) + ' · المس لإضافة أو إزالة العلامة · مطولًا للتكرار والتفاصيل';
+        return;
+      }
       if (v) {
         var over = session.overLimitPages();
         html = '<span>التقدير: <b>' + digits(v.safety) + '٪ ' + H(v.label || '') + '</b></span>' +
@@ -97,6 +216,17 @@
     }
 
     function undoRedo(kind) {
+      if (opts.tilawah) {
+        if (typeof opts.tilawah.setRows !== 'function') return;
+        var src = kind === 'undo' ? tilawahPast : tilawahFuture;
+        var dst = kind === 'undo' ? tilawahFuture : tilawahPast;
+        var snap = src.pop(); if (!snap) return;
+        dst.push(cloneRows(opts.tilawah.rows()));
+        opts.tilawah.setRows(cloneRows(snap));
+        paintMarks();
+        liveEl.textContent = kind === 'undo' ? 'تراجع' : 'إعادة';
+        return;
+      }
       var r = kind === 'undo' ? session.undo() : session.redo(); if (!r) return;
       applyResult({ delta: r.delta, changed: 1 }, kind === 'undo' ? 'تراجع' : 'إعادة');
       if (r.page && r.page !== session.getState().page) { loadPage(r.page); liveEl.textContent += '. انتقلنا إلى صفحة ' + r.page; }
@@ -155,17 +285,49 @@
     }
 
     function paintMarks() {
-      var range = curRange(), byId = {}, total = 0, inside = 0;
+      var range = curRange(), page = session.getState().page, byId = {}, total = 0, inside = 0;
       pageWords().forEach(function (w) { byId[w.id] = w; });
       linesEl.querySelectorAll('.hm-word').forEach(function (el) {
-        var id = el.getAttribute('data-wid'), m = session.getMark(id), w = byId[id];
-        if(opts.tilawah){var marks=opts.tilawah.rows().filter(function(x){return x.word_id===id&&x.page===session.getState().page});m=marks.length?{type:marks.some(function(x){return x.class==='major'})?'mistake':'prompt'}:null;el.classList.toggle('is-corrected',marks.length>0&&marks.every(function(x){return x.correction_state==='corrected'}));}
+        var id = el.getAttribute('data-wid'), w = byId[id];
+        var allowed = wordAllowed(id, page);
+        el.classList.toggle('is-outside', !!range && !allowed);
+        if (range) { total++; if (allowed) inside++; }
+        if (opts.tilawah) {
+          var marks = opts.tilawah.rows().filter(function (x) { return x.word_id === id && x.page === page; });
+          el.classList.remove('is-mistake', 'is-prompt', 'is-harakah', 'is-ayah-start');
+          el.classList.toggle('is-tw-marked', marks.length > 0);
+          el.classList.toggle('is-corrected', marks.length > 0 && marks.every(function (x) { return x.correction_state === 'corrected'; }));
+          if (marks.length) {
+            var seen = {}, segs = [];
+            marks.forEach(function (x) {
+              if (x.correction_state === 'corrected' || seen[x.category]) return;
+              seen[x.category] = true;
+              var maj = MAJOR_CATS.indexOf(x.category) >= 0;
+              segs.push({ key: x.category, color: 'var(--tw-' + (maj ? x.category : 'minor') + ')', dashed: !maj });
+            });
+            if (marks.some(function (x) { return x.correction_state === 'corrected'; })) segs.push({ key: 'corrected', color: 'var(--tw-corrected)', dashed: false });
+            var n = segs.length, wPct = (100 / n).toFixed(3);
+            el.setAttribute('data-tw-bars', segs.map(function (s) { return s.key; }).join(','));
+            el.style.backgroundImage = segs.map(function (s) {
+              return s.dashed ? 'repeating-linear-gradient(to right,' + s.color + ' 0 5px,transparent 5px 8px)' : 'linear-gradient(' + s.color + ',' + s.color + ')';
+            }).join(',');
+            el.style.backgroundSize = segs.map(function () { return wPct + '% max(2.5px, 7%)'; }).join(',');
+            el.style.backgroundPosition = segs.map(function (_s, i) { return (n > 1 ? (i * 100 / (n - 1)).toFixed(3) : '0') + '% 96%'; }).join(',');
+            el.style.backgroundRepeat = segs.map(function () { return 'no-repeat'; }).join(',');
+            el.setAttribute('aria-label', (w ? w.text : '') + ' — ' + marks.map(function (x) { return (opts.tilawah.categories[x.category] || x.category) + (x.correction_state === 'corrected' ? ' مصححة' : ''); }).join('، '));
+          } else {
+            el.removeAttribute('data-tw-bars');
+            el.style.backgroundImage = ''; el.style.backgroundSize = ''; el.style.backgroundPosition = ''; el.style.backgroundRepeat = '';
+            if (w) el.setAttribute('aria-label', w.text);
+          }
+          return;
+        }
+        var m = session.getMark(id);
         el.classList.toggle('is-mistake', !!m && m.type === 'mistake');
         el.classList.toggle('is-prompt', !!m && m.type === 'prompt');
         el.classList.toggle('is-harakah', !!m && m.kind === 'harakah');
-        if (range && w) { total++; if (S.isAyahInRange(w.surah, w.ayah, range.startSurah || (range.selectedSurahs && range.selectedSurahs.length) ? range : Object.assign({}, range, { page: session.getState().page }))) inside++; }
-        if(opts.tilawah&&m)el.setAttribute('aria-label',(w?w.text:'')+' — '+opts.tilawah.rows().filter(function(x){return x.word_id===id&&x.page===session.getState().page}).map(function(x){return (opts.tilawah.categories[x.category]||x.category)+(x.correction_state==='corrected'?' مصححة':'')}).join('، '));
-        else if (m) el.setAttribute('aria-label', (w ? w.text : '') + ' — ' + (m.type === 'mistake' ? 'خطأ' : 'تلقين') + (m.kind === 'harakah' ? ' في الحركة' : m.kind === 'ayah_start' ? ' في بداية الآية' : ''));
+        el.classList.toggle('is-ayah-start', !!m && m.kind === 'ayah_start');
+        if (m) el.setAttribute('aria-label', (w ? w.text : '') + ' — ' + (m.type === 'mistake' ? 'خطأ' : 'تلقين') + (m.kind === 'harakah' ? ' في الحركة' : m.kind === 'ayah_start' ? ' في بداية الآية' : ''));
         else if (w) el.setAttribute('aria-label', w.text);
       });
       var chip = $('[data-inrange]'); if (chip) chip.textContent = !total || !inside ? '' : inside === total ? 'ضمن المقرر' : 'جزء من المقرر';
@@ -236,51 +398,139 @@
     function setTool(t) { ui.tool = t; linesEl.classList.toggle('is-drag', t !== 'tap'); updateHud(); }
     function setType(t) { ui.type = t; updateHud(); }
     var NAME = { mistake: 'خطأ', prompt: 'تلقين' };
-    function changeTilawah(ids,erase){if(opts.tilawah.change(ids,session.getState().page,ui.tilawahCategory,erase)){paintMarks();liveEl.textContent=erase?'مُسحت علامات التلاوة':'تم تسجيل علامة التلاوة'};}
+    function changeTilawah(ids, erase) {
+      if (runTilawah(function () { return opts.tilawah.change(ids, session.getState().page, ui.tilawahCategory, erase); })) {
+        paintMarks();
+        liveEl.textContent = erase ? 'مُسحت علامات التلاوة' : 'تم تسجيل علامة التلاوة';
+      }
+    }
+    function toggleTilawah(id) {
+      var page = session.getState().page, cat = ui.tilawahCategory;
+      var fn = typeof opts.tilawah.toggle === 'function'
+        ? function () { return opts.tilawah.toggle(id, page, cat); }
+        : function () { return opts.tilawah.change([id], page, cat, false); };
+      if (runTilawah(fn)) {
+        paintMarks();
+        liveEl.textContent = 'تم تحديث علامة التلاوة';
+      }
+    }
+    function spanTilawah(ids) {
+      var page = session.getState().page, cat = ui.tilawahCategory;
+      var fn = typeof opts.tilawah.span === 'function'
+        ? function () { return opts.tilawah.span(ids, page, cat); }
+        : function () { return opts.tilawah.change(ids, page, cat, false); };
+      if (runTilawah(fn)) {
+        paintMarks();
+        liveEl.textContent = 'تم تظليل ' + digits(ids.length) + ' كلمة';
+      }
+    }
     function actOnWord(id) {
-      if(opts.tilawah)return changeTilawah([id],ui.tool==='erase');
+      var page = session.getState().page;
+      if (ui.tool !== 'erase' && !wordAllowed(id, page)) { showOutsideMsg(); return; }
+      if (opts.tilawah) {
+        if (ui.tool === 'erase') return changeTilawah([id], true);
+        if (ui.tool === 'highlight') return spanTilawah([id]);
+        return toggleTilawah(id);
+      }
       if (ui.tool === 'erase') return applyResult(session.eraseWords([id]), 'مُسحت العلامة');
-      if (ui.tool === 'highlight') return applyResult(session.markSpan([id], ui.type, { page: session.getState().page }), 'تم وضع علامة ' + NAME[ui.type]);
-      return applyResult(session.markWord(id, ui.type, { page: session.getState().page }), 'تم تبديل علامة ' + NAME[ui.type]);
+      if (ui.tool === 'highlight') return applyResult(session.markSpan([id], ui.type, { page: page }), 'تم وضع علامة ' + NAME[ui.type]);
+      return applyResult(session.markWord(id, ui.type, { page: page }), 'تم تبديل علامة ' + NAME[ui.type]);
     }
 
     function closeKinds() { var k = pageEl.querySelector('.hm-kinds'); if (k) k.remove(); }
     function lensContext(el) {
-      var id = el.getAttribute('data-wid'), page = session.getState().page, rawText = (el.getAttribute('aria-label') || el.textContent || '').split(' — ')[0];
+      var id = el.getAttribute('data-wid'), page = session.getState().page;
+      var qcfWord = ui.engine !== 'dk' ? pageWords().find(function (w) { return w.id === id; }) : null;
+      var rawLabel = (el.getAttribute('aria-label') || '').split(' — ')[0];
       var existing = opts.tilawah ? opts.tilawah.rows().filter(function (x) { return x.word_id === id && x.page === page; }) : [];
+      var existingHifz = !opts.tilawah ? session.getMark(id) : null;
+      var dkInk = dkc && dkc.active && typeof dkc.getWordInk === 'function' ? dkc.getWordInk(id) : null;
+      var ayahStartId = String(id || '').replace(/:\d+$/, ':1');
+      var allowAyahStart = !!wordEl(ayahStartId);
       return {
         id: id,
         el: el,
-        wordText: rawText,
+        wordText: qcfWord && qcfWord.text ? qcfWord.text : rawLabel,
         page: page,
+        loader: loader,
+        dkInk: dkInk,
+        savedFocus: existingHifz && existingHifz.focus ? existingHifz.focus : null,
+        allowAyahStart: allowAyahStart,
         tilawahMode: !!opts.tilawah,
-        markType: ui.type,
+        markType: existingHifz ? existingHifz.type : ui.type,
         categories: opts.tilawah ? opts.tilawah.categories : null,
         selectedCategory: ui.tilawahCategory,
         existingMarks: existing,
-        applyKind: function (kind) {
+        getExistingMarks: function () {
+          return opts.tilawah ? opts.tilawah.rows().filter(function (x) { return x.word_id === id && x.page === page; }) : [];
+        },
+        tilawahOps: opts.tilawah ? {
+          add: function (cat, details) {
+            if (!wordAllowed(id, page)) { showOutsideMsg(); return false; }
+            var ok = runTilawah(function () {
+              return typeof opts.tilawah.add === 'function' ? opts.tilawah.add([id], page, cat, details) : opts.tilawah.change([id], page, cat, false);
+            });
+            if (ok) { paintMarks(); liveEl.textContent = 'تم تسجيل علامة التلاوة'; }
+            return ok;
+          },
+          correct: function (markId) {
+            if (typeof opts.tilawah.correct !== 'function') return false;
+            var ok = runTilawah(function () { return opts.tilawah.correct(markId); });
+            if (ok) { paintMarks(); liveEl.textContent = 'تم تحديث حالة التصحيح'; }
+            return ok;
+          },
+          remove: function (markId) {
+            if (typeof opts.tilawah.remove !== 'function') return false;
+            var ok = runTilawah(function () { return opts.tilawah.remove(markId); });
+            if (ok) { paintMarks(); liveEl.textContent = 'تم حذف العلامة'; }
+            return ok;
+          },
+          setOccurrences: function (markId, count) {
+            if (typeof opts.tilawah.setOccurrences !== 'function') return false;
+            var ok = runTilawah(function () { return opts.tilawah.setOccurrences(markId, count); });
+            if (ok) { paintMarks(); liveEl.textContent = 'تم تعديل عدد التكرارات'; }
+            return ok;
+          }
+        } : null,
+        applyKind: function (kind, focus) {
           if (opts.tilawah) {
+            if (!wordAllowed(id, page)) { showOutsideMsg(); return false; }
             var cat = (kind === 'harakah' || kind === 'word') && opts.tilawah.categories && Object.hasOwn(opts.tilawah.categories, kind) ? kind : ui.tilawahCategory;
             var sel = container.querySelector('.hm-tilawah-category select');
             if (sel && cat) { sel.value = cat; ui.tilawahCategory = cat; sel.dispatchEvent(new Event('change', { bubbles: true })); }
-            return changeTilawah([id], false);
+            return toggleTilawah(id);
           }
-          applyResult(session.markWord(id, ui.type, { page: page, kind: kind }), 'تم وضع علامة ' + NAME[ui.type]);
+          var targetId = kind === 'ayah_start' && allowAyahStart ? ayahStartId : id;
+          if (!wordAllowed(targetId, page)) { showOutsideMsg(); return false; }
+          applyResult(session.markWord(targetId, ui.type, { page: page, kind: kind, focus: kind === 'ayah_start' ? null : focus || null, replace: true }), 'تم وضع علامة ' + NAME[ui.type]);
         },
         applyTilawah: function (cat, erase) {
           if (!opts.tilawah) return false;
+          if (!erase && !wordAllowed(id, page)) { showOutsideMsg(); return false; }
           var sel = container.querySelector('.hm-tilawah-category select');
           if (sel && cat) { sel.value = cat; ui.tilawahCategory = cat; sel.dispatchEvent(new Event('change', { bubbles: true })); }
           return changeTilawah([id], !!erase);
+        },
+        removeExistingWordMarks: function () {
+          if (!opts.tilawah) return false;
+          return changeTilawah([id], true);
         }
       };
+    }
+    function openLensDirect(el) {
+      closeKinds();
+      if (root.HalaqatiP3UI && root.HalaqatiP3UI.openWordLens) {
+        root.HalaqatiP3UI.openWordLens(lensContext(el));
+        return;
+      }
+      openKinds(el);
     }
     function openKinds(el) {
       closeKinds();
       var ctx = lensContext(el), r = el.getBoundingClientRect(), p = pageEl.getBoundingClientRect(), box = document.createElement('div');
       box.className = 'hm-kinds p3-kinds'; box.setAttribute('role', 'menu'); box.setAttribute('aria-label', 'خيارات تعليم الكلمة');
       box.innerHTML = KINDS.map(function (k) { return '<button type="button" role="menuitem" data-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('') +
-        (root.HalaqatiP3UI && root.HalaqatiP3UI.openWordLens ? '<button type="button" role="menuitem" class="p3-lens-trigger" data-lens="1" aria-label="عدسة الكلمة">عدسة</button>' : '');
+        (root.HalaqatiP3UI && root.HalaqatiP3UI.openWordLens ? '<button type="button" role="menuitem" class="p3-lens-trigger" data-lens="1" aria-label="تكبير الكلمة">عدسة</button>' : '');
       var top = r.top - p.top - 58;
       if (top < 6) top = Math.min(p.height - 62, r.bottom - p.top + 8);
       box.style.top = Math.max(4, top) + 'px';
@@ -294,35 +544,59 @@
       var f = box.querySelector('button'); if (f) f.focus();
     }
 
-    // ---- pointer: tap, long press, drag span (word kinds + full Word Lens work in both Hifz and Tilawah)
+    // ---- pointer: tap, long press (opens Word Lens / TilawahWordEditor directly like Android APK), drag span
     linesEl.addEventListener('pointerdown', function (e) {
       var w = e.target.closest && e.target.closest('.hm-word'); if (!w) return;
       if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
       clearTimeout(ui.pressTimer); closeKinds();
-      var id = w.getAttribute('data-wid');
+      var id = w.getAttribute('data-wid'), page = session.getState().page;
       ui.drag = { x: e.clientX, y: e.clientY, t: Date.now(), anchor: id, current: id, moved: false, long: false };
-      if (ui.tool === 'tap') { ui.pressTimer = setTimeout(function () { if (ui.drag && !ui.drag.moved) { ui.drag.long = true; openKinds(w); } }, 420); }
-      else { try { linesEl.setPointerCapture(e.pointerId); } catch (_e) {} previewSpan([id]); }
+      if (ui.tool === 'tap') {
+        ui.pressTimer = setTimeout(function () {
+          if (ui.drag && !ui.drag.moved) {
+            ui.drag.long = true;
+            if (!wordAllowed(id, page)) { showOutsideMsg(); return; }
+            openLensDirect(w);
+          }
+        }, LONG_PRESS_MS);
+      } else {
+        try { linesEl.setPointerCapture(e.pointerId); } catch (_e) {}
+        previewSpan(ui.tool === 'highlight' && !wordAllowed(id, page) ? [] : [id]);
+      }
     });
     linesEl.addEventListener('dblclick', function (e) {
       var w = e.target.closest && e.target.closest('.hm-word'); if (!w) return;
-      if (root.HalaqatiP3UI && root.HalaqatiP3UI.openWordLens) { e.stopPropagation(); closeKinds(); root.HalaqatiP3UI.openWordLens(lensContext(w)); }
+      e.stopPropagation();
+      if (!wordAllowed(w.getAttribute('data-wid'), session.getState().page)) { showOutsideMsg(); return; }
+      openLensDirect(w);
     });
     linesEl.addEventListener('pointermove', function (e) {
       var d = ui.drag; if (!d) return;
       if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) { d.moved = true; clearTimeout(ui.pressTimer); }
-      if (ui.tool !== 'tap' && d.moved) { var w = wordAt(e.clientX, e.clientY); if (w) { d.current = w.getAttribute('data-wid'); previewSpan(S.spanBetween(ui.lines, d.anchor, d.current)); } }
+      if (ui.tool !== 'tap' && d.moved) {
+        var w = wordAt(e.clientX, e.clientY);
+        if (w) {
+          d.current = w.getAttribute('data-wid');
+          var span = S.spanBetween(ui.lines, d.anchor, d.current), page = session.getState().page;
+          if (ui.tool === 'highlight') span = span.filter(function (x) { return wordAllowed(x, page); });
+          previewSpan(span);
+        }
+      }
     });
     function endPointer(e, cancelled) {
       var d = ui.drag; ui.drag = null; clearTimeout(ui.pressTimer);
       if (!d || cancelled) { previewSpan([]); return; }
       if (d.long) return;
       if (ui.tool === 'tap') { if (S.isTapGesture(d, { x: e.clientX, y: e.clientY, t: Date.now(), cancelled: false })) actOnWord(d.anchor); return; }
-      var ids = S.spanBetween(ui.lines, d.anchor, d.current); previewSpan([]);
+      var page = session.getState().page, ids = S.spanBetween(ui.lines, d.anchor, d.current); previewSpan([]);
       if (!ids.length) return;
-      if(opts.tilawah)return changeTilawah(ids,ui.tool==='erase');
+      if (ui.tool === 'highlight') {
+        ids = ids.filter(function (x) { return wordAllowed(x, page); });
+        if (!ids.length) { showOutsideMsg(); return; }
+      }
+      if (opts.tilawah) return ui.tool === 'erase' ? changeTilawah(ids, true) : spanTilawah(ids);
       if (ui.tool === 'erase') applyResult(session.eraseWords(ids), 'مُسحت العلامات');
-      else applyResult(session.markSpan(ids, ui.type, { page: session.getState().page }), 'تم تظليل ' + ids.length + ' كلمة');
+      else applyResult(session.markSpan(ids, ui.type, { page: page }), 'تم تظليل ' + ids.length + ' كلمة');
     }
     linesEl.addEventListener('pointerup', function (e) { endPointer(e, false); });
     linesEl.addEventListener('pointercancel', function (e) { endPointer(e, true); });
@@ -372,7 +646,7 @@
       var a = S.shortcutAction(e); if (!a) return;
       e.preventDefault();
       if (a.type === 'type') setType(a.value); else if (a.type === 'tool') setTool(a.value);
-      else if (a.type === 'undo' || a.type === 'redo') {if(!opts.tilawah)undoRedo(a.type);}
+      else if (a.type === 'undo' || a.type === 'redo') undoRedo(a.type);
       else if (a.type === 'move' && t && t.classList && t.classList.contains('hm-word')) moveFocus(a.value);
     });
 
@@ -454,7 +728,7 @@
 
     var inst = {
       loadPage: loadPage, refresh: paintMarks,
-      destroy: function () { ui.dead = true; if (dkc) dkc.destroy(); clearTimeout(ui.pressTimer); if (ro) ro.disconnect(); var jd = document.getElementById('hmJump'); if (jd && jd.open) jd.close(); }
+      destroy: function () { ui.dead = true; if (dkc) dkc.destroy(); clearTimeout(ui.pressTimer); clearTimeout(ui.outsideTimer); if (ro) ro.disconnect(); var jd = document.getElementById('hmJump'); if (jd && jd.open) jd.close(); }
     };
     updateHud();
     loadPage(session.getState().page || rangeStartPage() || 1);

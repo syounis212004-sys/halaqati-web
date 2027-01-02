@@ -15,7 +15,42 @@ export function addTilawahMarks(rows,ids,page,category){
  }
  if(next.length>512)throw Error('الحد الأقصى 512 علامة');return next;
 }
+export function toggleTilawahWord(rows,id,page,category,prevRefs){
+ if(!Object.hasOwn(CATEGORIES,category)||!Number.isInteger(page)||page<1||page>604)throw Error('علامة غير صالحة');
+ if(!validId(id))throw Error('موضع الكلمة غير صالح');
+ const existing=rows.find(m=>validMark(m)&&m.word_id===id&&m.category===category);
+ if(existing){
+  if(existing.page!==page)throw Error('موضع العلامة غير متطابق');
+  return rows.filter(m=>!(validMark(m)&&m.word_id===id&&m.category===category&&m.page===page));
+ }
+ const mark_id=id+':'+category,prev=prevRefs&&prevRefs[mark_id]||null;
+ return addTilawahMarks(rows,[id],page,category).map(m=>validMark(m)&&m.mark_id===mark_id&&!m.previous_mark_id&&prev?{...m,previous_mark_id:prev}:m);
+}
+export function markTilawahSpan(rows,ids,page,category,prevRefs){
+ if(!Object.hasOwn(CATEGORIES,category)||!Number.isInteger(page)||page<1||page>604)throw Error('علامة غير صالحة');
+ const missing=[];
+ for(const id of new Set(ids)){
+  if(!validId(id))throw Error('موضع الكلمة غير صالح');
+  const old=rows.find(m=>validMark(m)&&m.word_id===id&&m.category===category);
+  if(old&&old.page!==page)throw Error('موضع العلامة غير متطابق');
+  if(!old)missing.push(id);
+ }
+ if(!missing.length)return rows;
+ const missSet=new Set(missing);
+ return addTilawahMarks(rows,missing,page,category).map(m=>validMark(m)&&missSet.has(m.word_id)&&m.category===category&&!m.previous_mark_id&&prevRefs&&prevRefs[m.mark_id]?{...m,previous_mark_id:prevRefs[m.mark_id]}:m);
+}
 export const toggleTilawahCorrection=(rows,id)=>rows.map(m=>validMark(m)&&m.mark_id===id?{...m,correction_state:m.correction_state==='corrected'?'open':'corrected'}:m);
+export const removeTilawahMark=(rows,id)=>rows.filter(m=>!(validMark(m)&&m.mark_id===id));
+export const setTilawahOccurrences=(rows,id,count)=>{
+ const n=Math.max(1,Math.min(99,Math.trunc(Number(count)||1)));
+ return rows.map(m=>validMark(m)&&m.mark_id===id?{...m,occurrences:n}:m);
+};
+export function addTilawahMarksWithDetails(rows,ids,page,category,{note='',subtype=''}={}){
+ const cleanNote=String(note??'').trim().slice(0,500),cleanSub=String(subtype??'').trim().slice(0,80);
+ const next=addTilawahMarks(rows,ids,page,category);
+ const idSet=new Set(ids);
+ return next.map(m=>validMark(m)&&idSet.has(m.word_id)&&m.category===category?{...m,note:cleanNote||m.note||'',subtype:cleanSub||m.subtype||''}:m);
+}
 export function makeTilawahV2(input,original,revision){
  if(original&&Number(original.version)!==2)throw Error('لا يمكن تحويل تقييم تاريخي');
  if(!revision||typeof input.ward_reviewed!=='boolean')throw Error('حدد مراجعة الورد صراحة');

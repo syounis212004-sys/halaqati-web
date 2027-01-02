@@ -1,7 +1,8 @@
 /* Halaqati web RC114: the DigitalKhatt page inside the interactive mushaf. Owns the page stage, the pinch/wheel zoom, the swipe page turn and the turn
    animation; the marking tools, marks, keyboard and jump dialog stay in native/mushaf.js and work on the same .hm-word elements.
    Motion: transform and opacity only, short, direction follows RTL, reduced motion swaps the page without movement. Nothing here blocks input. */
-import { buildStage, readPalette } from './dk-engine.mjs';
+import { buildStage, readPalette, wordInk } from './dk-engine.mjs';
+import { glyphPath } from './dk-data.mjs';
 import * as Z from './dk-zoom.mjs';
 import * as T from './dk-turn.mjs';
 
@@ -190,6 +191,18 @@ export function createDkController(env) {
     show, relayout, resetZoom, clear,
     get active() { return !!stage; },
     get zoom() { return zoom; },
+    getWordInk(id) {
+      if (!stage || !current || !id) return null;
+      const parts = wordInk(current.data.page, current.data.ids, id);
+      if (!parts.length) return null;
+      const paths = [];
+      for (const part of parts) {
+        const cmds = glyphPath(current.glyphs, part.cp, part.lt, part.rt);
+        if (!cmds) return null;
+        paths.push({ ...part, cmds });
+      }
+      return { page: current.p, id, parts: paths };
+    },
     destroy() { dead = true; clearTimeout(qTimer); stage = null; },
   };
 }

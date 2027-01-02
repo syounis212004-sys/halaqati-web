@@ -40,6 +40,7 @@ import './styles/identity.css';
 import './styles/phase1.css';
 import './styles/phase2.css';
 import './styles/phase3.css';
+import './styles/phase456.css';
 import './core/motion-system.js';
 import * as phase1Contracts from './features/phase1/contracts.mjs';
 window.HalaqatiPhase1 = Object.freeze(phase1Contracts);
@@ -47,6 +48,12 @@ import * as phase2Contracts from './features/phase2/contracts.mjs';
 window.HalaqatiPhase2 = Object.freeze(phase2Contracts);
 import * as phase3Contracts from './features/phase3/contracts.mjs';
 window.HalaqatiPhase3 = Object.freeze(phase3Contracts);
+import * as phase4Contracts from './features/phase4/contracts.mjs';
+window.HalaqatiPhase4 = Object.freeze(phase4Contracts);
+import * as phase5Contracts from './features/phase5/contracts.mjs';
+window.HalaqatiPhase5 = Object.freeze(phase5Contracts);
+import * as phase6Contracts from './features/phase6/contracts.mjs';
+window.HalaqatiPhase6 = Object.freeze(phase6Contracts);
 import * as contestRules from './features/contests/rules.mjs';
 import * as reminderLogic from './features/reminders/schedule.mjs';
 window.ContestRules = contestRules;
@@ -98,6 +105,9 @@ import contributeUiUrl from './features/contribute/ui.js?url';
 import phase1UiUrl from './features/phase1/ui.js?url';
 import phase2UiUrl from './features/phase2/ui.js?url';
 import phase3UiUrl from './features/phase3/ui.js?url';
+import phase4UiUrl from './features/phase4/ui.js?url';
+import phase5UiUrl from './features/phase5/ui.js?url';
+import phase6UiUrl from './features/phase6/ui.js?url';
 import rc27DataUrl from './features/rc27/data.js?url';
 import sessionServerUrl from './features/sessions/server.js?url';
 import coreRuntimeUrl from './core/runtime.js?url';
@@ -247,6 +257,9 @@ const BOOT_SCRIPTS = [
   [phase1UiUrl, 'halaqati-phase1-ui'],
   [phase2UiUrl, 'halaqati-phase2-ui'],
   [phase3UiUrl, 'halaqati-phase3-ui'],
+  [phase4UiUrl, 'halaqati-phase4-ui'],
+  [phase5UiUrl, 'halaqati-phase5-ui'],
+  [phase6UiUrl, 'halaqati-phase6-ui'],
   [rc86ParityUrl, 'halaqati-rc86-parity'],
   [contestsUiUrl, 'halaqati-rc114-contests'],
   [remindersUiUrl, 'halaqati-rc114-reminders'],

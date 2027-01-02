@@ -114,3 +114,32 @@ export function buildStage({ host, data, glyphs, palette, areaW, areaH, dpr = 1,
   redrawText(dpr);
   return { el, lines: lines.filter((l) => l.words.length), rects, wPx, pitch, pageH, redrawText };
 }
+
+/** Exact port of Android MushafWordLens.kt wordInk(): collects every glyph (cp, lt, rt, x, yo, scale) belonging to `id`,
+    matching the pack generator's whitespace boundaries including pairs sharing one id. */
+export function wordInk(dkPage, ids, id) {
+  if (!dkPage || !Array.isArray(dkPage.lines) || !Array.isArray(ids) || !id) return [];
+  const ink = [];
+  let index = -1;
+  let sourceLine = -1;
+  for (let lineNo = 0; lineNo < dkPage.lines.length; lineNo++) {
+    const line = dkPage.lines[lineNo];
+    if (!line || line.type !== 0) continue;
+    let start = true;
+    let x = 0;
+    for (const g of line.glyphs) {
+      if (g.cp === 32) {
+        start = true;
+        x -= g.adv;
+        continue;
+      }
+      if (start) { index++; start = false; }
+      if (ids[index] !== id) continue;
+      if (sourceLine === -1) { sourceLine = lineNo; x = 0; }
+      if (sourceLine !== lineNo) return [];
+      x -= g.adv;
+      ink.push({ cp: g.cp, lt: g.lt, rt: g.rt, x: x + g.xo, yo: g.yo, scale: line.xscale });
+    }
+  }
+  return index + 1 === ids.length ? ink : [];
+}

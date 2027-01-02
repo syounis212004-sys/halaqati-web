@@ -1088,7 +1088,18 @@
     mushafView=window.HalaqatiMushaf.mount($id('nrMushafHost'),{
       session:D.mushaf,
       getRange:()=>D.range,
-      tilawah:D.v2?{categories:window.HalaqatiTilawahV2.CATEGORIES,rows:()=>D.tl.marks,change:(ids,page,cat,erase)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{if(erase){A.marks=A.marks.filter(m=>!Object.hasOwn(V.CATEGORIES,m.category)||!ids.includes(m.word_id));return true}A.marks=V.addTilawahMarks(A.marks,ids,page,cat).map(m=>m.previous_mark_id||!A.previous_record_id||!A.previous_marks.some(p=>p.mark_id===m.mark_id&&p.correction_state!=='corrected')?m:{...m,previous_mark_id:A.previous_record_id+':'+m.mark_id});return true}catch(e){toast(e.message);return false}}}:null,
+      tilawah:D.v2?(function(){const prevRefs=A=>{const o={};if(A.previous_record_id&&Array.isArray(A.previous_marks)){for(const p of A.previous_marks){if(p&&p.mark_id&&p.correction_state!=='corrected')o[p.mark_id]=A.previous_record_id+':'+p.mark_id}}return o};return{
+        categories:window.HalaqatiTilawahV2.CATEGORIES,
+        rows:()=>D.tl.marks,
+        setRows:rows=>{D.tl.marks=Array.isArray(rows)?rows:[];return true},
+        toggle:(id,page,cat)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{A.marks=V.toggleTilawahWord(A.marks,id,page,cat,prevRefs(A));return true}catch(e){toast(e.message);return false}},
+        span:(ids,page,cat)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{A.marks=V.markTilawahSpan(A.marks,ids,page,cat,prevRefs(A));return true}catch(e){toast(e.message);return false}},
+        change:(ids,page,cat,erase)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{if(erase){A.marks=A.marks.filter(m=>!Object.hasOwn(V.CATEGORIES,m.category)||!ids.includes(m.word_id));return true}A.marks=V.addTilawahMarks(A.marks,ids,page,cat).map(m=>m.previous_mark_id||!A.previous_record_id||!A.previous_marks.some(p=>p.mark_id===m.mark_id&&p.correction_state!=='corrected')?m:{...m,previous_mark_id:A.previous_record_id+':'+m.mark_id});return true}catch(e){toast(e.message);return false}},
+        add:(ids,page,cat,details)=>{const A=D.tl,V=window.HalaqatiTilawahV2;try{const fn=V.addTilawahMarksWithDetails||V.addTilawahMarks;A.marks=fn(A.marks,ids,page,cat,details).map(m=>m.previous_mark_id||!A.previous_record_id||!A.previous_marks.some(p=>p.mark_id===m.mark_id&&p.correction_state!=='corrected')?m:{...m,previous_mark_id:A.previous_record_id+':'+m.mark_id});return true}catch(e){toast(e.message);return false}},
+        correct:markId=>{const A=D.tl,V=window.HalaqatiTilawahV2;A.marks=V.toggleTilawahCorrection(A.marks,markId);return true},
+        remove:markId=>{const A=D.tl,V=window.HalaqatiTilawahV2;A.marks=V.removeTilawahMark?V.removeTilawahMark(A.marks,markId):A.marks.filter(m=>m.mark_id!==markId);return true},
+        setOccurrences:(markId,count)=>{const A=D.tl,V=window.HalaqatiTilawahV2;if(V.setTilawahOccurrences)A.marks=V.setTilawahOccurrences(A.marks,markId,count);return true}
+      }})():null,
       getCounters:()=>({mistakes:D.mistakes,prompts:D.prompts}),
       getV6:()=>{const d=recDerived();return d.pages>0?{safety:d.safety,label:evalLabel(d.ev),pages:d.pages}:null},
       onMark:dl=>{D.mistakes=Math.max(0,D.mistakes+dl.mist);D.prompts=Math.max(0,D.prompts+dl.prompt)}

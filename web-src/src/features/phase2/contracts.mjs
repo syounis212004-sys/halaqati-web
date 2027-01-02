@@ -200,6 +200,12 @@ export function isStrictIsoDate(raw) {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
+export function isPastOrTodayIsoDate(iso, todayIso) {
+  const clean = String(iso ?? '').trim();
+  const ref = String(todayIso ?? new Date().toISOString().slice(0, 10)).trim();
+  return isStrictIsoDate(clean) && isStrictIsoDate(ref) && clean <= ref;
+}
+
 /* ---------------------------------------------------------------------
    5) Khatm Approval (rc_stability_approve_khatm)
    --------------------------------------------------------------------- */

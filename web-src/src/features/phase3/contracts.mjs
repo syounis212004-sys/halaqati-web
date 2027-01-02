@@ -5,6 +5,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const SUPPORTED_MONTHS = Object.freeze([1, 3, 6, 12]);
 export const MAX_RECEIPT_BYTES = 262144; // matches live storage.buckets.subscription-receipts file_size_limit
+export const MAX_SOURCE_RECEIPT_BYTES = 12 * 1024 * 1024; // 12 MB client-side input cap before compression
+export const TARGET_RECEIPT_BYTES = 20 * 1024; // 20 KB compression target
 export const ALLOWED_RECEIPT_MIME = Object.freeze(['image/jpeg', 'image/png', 'image/webp']);
 const MIME_EXT = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
 
@@ -45,6 +47,55 @@ export const EXEMPTION_REASON_PRESETS = Object.freeze([
 export const EXEMPTION_PRECEDENCE_AR =
   'تُفحص الإعفاءات المباشرة على الحساب أولًا (ولي الأمر / الكادر / الطالب المستقل)، ثم إعفاء الحلقة النشط. حساب الطالب مستقل وإعفاء ولي الأمر لا يغيّر حالة حساب الطالب المستقل.';
 
+const SUB_V2_ERROR_MAP = Object.freeze({
+  DECISION_CONFLICT: 'تعارض مع قرار سابق لهذا الطلب. حدّث القائمة وتحقّق من الحالة.',
+  IDEMPOTENCY_CONFLICT: 'تم إرسال مفتاح طلب مختلف لنفس العملية. أعد المحاولة بعد تحديث الصفحة.',
+  PENDING_ALREADY_EXISTS: 'لديك طلب تجديد قيد المراجعة بالفعل. انتظر البت فيه أولًا.',
+  RECEIPT_NOT_VERIFIED: 'يجب فحص الإيصال والتحقق منه أولًا قبل اعتماد الطلب.',
+  RECEIPT_NOT_FOUND: 'تعذر العثور على صورة الإيصال في التخزين.',
+  RECEIPT_PURGED: 'تم حذف صورة هذا الإيصال مسبقًا.',
+  AMOUNT_MISMATCH: 'المبلغ المستلم لا يطابق قيمة الطلب المطلوبة.',
+  ACCOUNT_EXEMPT: 'هذا الحساب معفى من الرسوم ولا يحتاج إلى تجديد أو اعتماد.',
+  ACCOUNT_NOT_ELIGIBLE: 'هذا الحساب غير مؤهل لطلبات الاشتراك المدفوعة حاليًا.',
+  ROLE_CHANGED: 'تغيّر دور الحساب بعد إرسال الطلب؛ ارفض الطلب واطلب إعادة الإرسال.',
+  REQUEST_NOT_PENDING: 'هذا الطلب لم يعد قيد المراجعة.',
+  REQUEST_NOT_FOUND: 'لم يتم العثور على الطلب المطلوب.',
+  PROOF_REQUIRED: 'أدخل رقم مرجع التحويل أو أرفق صورة الإيصال لإرسال الطلب.',
+  INVALID_REFERENCE: 'رقم مرجع التحويل غير صالح (تحقّق من الطول والأحرف المسموحة).',
+  VERIFIED_REFERENCE_REQUIRED: 'رقم المرجع المؤكد مطلوب وبصيغة صالحة.',
+  INVALID_RECEIPT_PATH: 'مسار صورة الإيصال غير صالح. أعد اختيار الصورة والمحاولة.',
+  INVALID_PAYMENT_METHOD: 'طريقة الدفع المختارة غير متاحة حاليًا. اختر طريقة أخرى.',
+  INVALID_REASON: 'سبب الرفض يجب أن يكون بين 3 و500 حرف.',
+  INVALID_CURSOR: 'تعذر متابعة تحميل الصفحة التالية. أعد فتح السجل.',
+  INVALID_REQUEST: 'بيانات الطلب غير مكتملة أو غير صالحة.',
+  INVALID_SCOPE: 'نطاق الإعفاء المحدد غير صالح.',
+  EXPIRY_MUST_BE_FUTURE: 'تاريخ انتهاء الإعفاء يجب أن يكون في المستقبل.',
+  TARGET_NOT_FOUND_OR_ROLE_MISMATCH: 'الجهة المستهدفة غير موجودة أو لا تطابق النطاق المختار.',
+  OWNER_REQUIRED: 'هذا الإجراء متاح لمالك المنصة فقط.',
+  CANNOT_PURGE_PENDING: 'لا يمكن حذف صورة إيصال لطلب لا يزال قيد المراجعة.',
+  INVALID_SIZE: 'حجم صورة الإيصال غير مقبول (الحد الأقصى 256 ك.ب).',
+  INVALID_IMAGE_CONTENT: 'محتوى الملف ليس صورة JPG/PNG/WebP صالحة.',
+  RECEIPT_DELETE_FAILED: 'تعذر حذف صورة الإيصال من التخزين حاليًا.',
+  INVALID_ACTION: 'إجراء التحقق من الإيصال غير مدعوم.',
+  AUTH_REQUIRED: 'انتهت جلسة الدخول. سجّل الدخول مجددًا.',
+  FORBIDDEN: 'لا تملك صلاحية تنفيذ هذا الإجراء.',
+});
+
+export function friendlySubV2Error(error) {
+  const code = String(error?.code || '').trim().toUpperCase();
+  const rawMsg = String(error?.message || error?.error || error || '').trim();
+  const upperMsg = rawMsg.toUpperCase();
+  for (const [key, ar] of Object.entries(SUB_V2_ERROR_MAP)) {
+    if (upperMsg === key || upperMsg.includes(key)) return ar;
+  }
+  if (code === '23505') return 'يوجد سجل مطابق بالفعل أو تعارض في عدم التكرار.';
+  if (code === 'PGRST202' || /COULD NOT FIND THE FUNCTION|PGRST202/i.test(rawMsg)) {
+    return 'خدمة الاشتراكات غير مفعّلة على الخادم بعد. تحقّق من الترحيل.';
+  }
+  if (code === '42501') return 'لا تملك صلاحية تنفيذ هذا الإجراء.';
+  return rawMsg || 'تعذر تنفيذ العملية حاليًا.';
+}
+
 export function isValidUuid(value) {
   return UUID_RE.test(String(value ?? '').trim());
 }
@@ -80,6 +131,35 @@ export function formatMoneyMinor(amountMinor, currency = 'ILS') {
   return minor === 0 ? `${major} ${cur}` : `${major}.${String(minor).padStart(2, '0')} ${cur}`;
 }
 
+export function parseMajorToMinor(raw) {
+  const clean = String(raw ?? '')
+    .trim()
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632))
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776))
+    .replace(/[٬,]/g, '')
+    .replace(/٫/g, '.');
+  if (!/^\d+(?:\.\d{1,2})?$/.test(clean)) return null;
+  const [majStr, fracStr = ''] = clean.split('.');
+  const minor = Number(majStr) * 100 + Number(fracStr.padEnd(2, '0'));
+  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+}
+
+export function validateSourceReceiptFile(file) {
+  if (!file) return { ok: false, error: 'اختر صورة الإيصال أولًا' };
+  const mime = String(file.type || '').trim().toLowerCase();
+  const size = Number(file.size || 0);
+  if (!ALLOWED_RECEIPT_MIME.includes(mime)) {
+    return { ok: false, error: 'صيغة الإيصال غير مدعومة (JPG / PNG / WebP فقط)' };
+  }
+  if (!Number.isFinite(size) || size <= 0) {
+    return { ok: false, error: 'ملف الإيصال فارغ' };
+  }
+  if (size > MAX_SOURCE_RECEIPT_BYTES) {
+    return { ok: false, error: 'حجم الصورة الأصلية يتجاوز 12 م.ب' };
+  }
+  return { ok: true, mime, ext: MIME_EXT[mime] };
+}
+
 export function validateReceiptFile(file) {
   if (!file) return { ok: false, error: 'اختر صورة الإيصال أولًا' };
   const mime = String(file.type || '').trim().toLowerCase();
@@ -97,13 +177,13 @@ export function validateReceiptFile(file) {
 }
 
 export function buildReceiptStoragePath(accountId, receiptUuid, mime) {
-  const uid = String(accountId ?? '').trim();
-  const rid = String(receiptUuid ?? '').trim();
+  const uid = String(accountId ?? '').trim().toLowerCase();
+  const rid = String(receiptUuid ?? '').trim().toLowerCase();
   const m = String(mime ?? '').trim().toLowerCase();
   if (!isValidUuid(uid) || !isValidUuid(rid)) throw new Error('معرّف مسار الإيصال غير صالح');
   const ext = MIME_EXT[m];
   if (!ext) throw new Error('صيغة الإيصال غير مدعومة');
-  return `${uid}/${rid}.${ext}`;
+  return `${uid}/${rid}/receipt.${ext}`;
 }
 
 const optStr = (v) => {
@@ -216,8 +296,24 @@ export function suggestWordMarkKind(codePoint) {
   return 'word';
 }
 
+export function isPositionalWordLabel(text) {
+  const s = String(text ?? '').trim();
+  return /^كلمة\s+[٠-٩0-9]+\s+من\s+الآية/.test(s);
+}
+
+export function formatWordRefLabel(wordId, rawLabel = '') {
+  const clean = String(rawLabel ?? '').trim();
+  if (clean && isPositionalWordLabel(clean)) return clean;
+  const parts = String(wordId ?? '').split(':').map((x) => Number(x));
+  if (parts.length === 3 && parts.every((n) => Number.isInteger(n) && n > 0)) {
+    return `سورة ${parts[0]} · آية ${parts[1]} · كلمة ${parts[2]}`;
+  }
+  return clean || 'كلمة قرآنية';
+}
+
 export function segmentWordGlyphs(wordText) {
   const raw = String(wordText ?? '').trim();
+  if (!raw || isPositionalWordLabel(raw)) return [];
   const out = [];
   let idx = 0;
   for (const ch of raw) {
@@ -233,4 +329,50 @@ export function segmentWordGlyphs(wordText) {
     });
   }
   return out;
+}
+
+const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+export function toArabicDigits(value) {
+  return String(value ?? '').replace(/[0-9]/g, (d) => AR_DIGITS[Number(d)]);
+}
+
+/** Exact Android MushafWordLens header pill: "آية ٢٣ · ك ١٢" */
+export function formatLensHeaderPill(wordId) {
+  const parts = String(wordId ?? '').split(':').map((x) => Number(x));
+  if (parts.length === 3 && parts.every((n) => Number.isInteger(n) && n > 0)) {
+    return `آية ${toArabicDigits(parts[1])} · ك ${toArabicDigits(parts[2])}`;
+  }
+  return '';
+}
+
+/** Exact Android glyph counter pill: "٠/١٨" or "٣/١٨" */
+export function formatGlyphCounter(selectedIndex, total) {
+  const n = Math.max(0, Math.trunc(Number(total) || 0));
+  const sel = Number(selectedIndex);
+  const shown = Number.isInteger(sel) && sel >= 0 && sel < n ? sel + 1 : 0;
+  return `${toArabicDigits(shown)}/${toArabicDigits(n)}`;
+}
+
+/** Exact port of Android MushafWordLens.kt resolveInkHit + nearestInk (0.48 * separation). */
+export function resolveWordInkHit(point, boxes) {
+  if (!point || !Array.isArray(boxes) || !boxes.length) return -1;
+  for (let i = boxes.length - 1; i >= 0; i--) {
+    const b = boxes[i];
+    if (b && point.x >= b.left && point.x <= b.right && point.y >= b.top && point.y <= b.bottom) return i;
+  }
+  const centres = boxes.map((b) => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 }));
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < centres.length; i++) {
+    const d = Math.hypot(centres[i].x - point.x, centres[i].y - point.y);
+    if (d < bestDist) { bestDist = d; best = i; }
+  }
+  if (best < 0) return -1;
+  let sep = Infinity;
+  for (let j = 0; j < centres.length; j++) {
+    if (j === best) continue;
+    const d = Math.hypot(centres[j].x - centres[best].x, centres[j].y - centres[best].y);
+    if (d < sep) sep = d;
+  }
+  return Number.isFinite(sep) && bestDist < sep * 0.48 ? best : -1;
 }

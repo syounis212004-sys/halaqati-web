@@ -184,17 +184,6 @@
       try{
         const hs=(window.RC27?.master?.halaqas||state.halaqas||[]).filter(x=>x.active!==false&&!rc27IsProgram(x)),done=new Set((window.RC27?.master?.sessions||state.sessions||[]).filter(s=>String(s.session_date).startsWith(today)&&s.status!=='cancelled').map(s=>s.halaqa_id));
         O.missingHalaqas={total:hs.length,names:hs.filter(x=>!done.has(x.id)).map(x=>x.name)};
-        if(false){
-          const from=today.slice(0,8)+'01';
-          const [se,at,rc]=await Promise.all([window.HalaqatiData.result(()=>db.from('sessions').select('id,halaqa_id,session_date,status').gte('session_date',from).order('id'),()=>state.user?.id),window.HalaqatiData.result(()=>db.from('attendance_records').select('status,sessions!inner(session_date,halaqa_id,status)').gte('sessions.session_date',from).order('session_id').order('student_id'),()=>state.user?.id),window.HalaqatiData.result(()=>db.from('recitation_entries').select('activity_type,pages_count,evaluation,sessions!inner(session_date,halaqa_id,status)').gte('sessions.session_date',from).order('id'),()=>state.user?.id)]);
-          const POOR=['repeat','weak','إعادة','ضعيف'],REVIEW=['review_near','review_far','tathbit','sard'];
-          const stuBy={};(window.RC27?.master?.students||state.students).filter(s=>s.status==='active').forEach(s=>{stuBy[s.halaqa_id]=(stuBy[s.halaqa_id]||0)+1});
-          O.compare=hs.map(x=>{
-            const a=(at.data||[]).filter(o=>o.sessions?.halaqa_id===x.id&&o.sessions?.status!=='cancelled'),pr=a.filter(o=>o.status==='present'||o.status==='late').length,ab=a.filter(o=>o.status==='absent').length,
-              r=(rc.data||[]).filter(o=>o.sessions?.halaqa_id===x.id&&o.sessions?.status!=='cancelled'),hifz=r.filter(o=>o.activity_type==='new_hifz').reduce((s,o)=>s+(Number(o.pages_count)||0),0),rev=r.filter(o=>REVIEW.includes(o.activity_type)).reduce((s,o)=>s+(Number(o.pages_count)||0),0),n=stuBy[x.id]||0;
-            return {id:x.id,name:x.name,students:n,sessions:(se.data||[]).filter(s=>s.halaqa_id===x.id&&s.status!=='cancelled').length,att:pr+ab>0?Math.round(pr*100/(pr+ab)):null,hifz,rev,ppS:n>0?(hifz+rev)/n:0,quality:r.length?Math.round(r.filter(o=>!POOR.includes(String(o.evaluation||'').toLowerCase())).length*100/r.length):null};
-          }).sort((a,b)=>b.ppS-a.ppS);
-        }
       }catch(_e){}
     }
     if(state.page==='home')render();
@@ -270,7 +259,8 @@
     else rest+=NX.metrics([NX.metric('حاضر اليوم',present,{icon:'HowToReg',onclick:'rc27OpenToday()'}),NX.metric('أتمّ التسميع',D.heard,{icon:'TaskAlt',onclick:"go('reports')"}),NX.metric('بانتظارك',wait,{icon:'HourglassTop',onclick:"go('follow_up')"})],3);
     if(showPlans())rest+=NX.btn('التحفيظ السريع',{kind:'tonal',full:true,cls:'nh-wide h86-quick',onclick:'openQuickMemorization()'});
     if(analytic)rest+=`<div id="h86Appr">${window.RC86&&RC86.apprCard?RC86.apprCard():''}</div><button type="button" class="h86-entry" onclick="go('insights')">${IC('Leaderboard',24)}<span><b>المتابعة والمقارنة</b><small>الغياب المتكرر، الطلاب المنقطعون، الخطط المتأخرة، ومقارنة الحلقات</small></span>${IC('ChevronLeft',22)}</button>`;
-    const pendBlocked=0;
+    const queueItems=(()=>{try{if(typeof readOfflineQueue==='function')return readOfflineQueue()||[];if(Array.isArray(state.syncQueue))return state.syncQueue;const k=typeof queueKey==='function'?queueKey():(state.user?.id?`halaqati_v214_queue_${state.user.id}`:null);const raw=k?localStorage.getItem(k):null;const arr=raw?JSON.parse(raw):[];return Array.isArray(arr)?arr:[]}catch(_e){return []}})();
+    const pendBlocked=queueItems.filter(x=>x&&(x.status==='failed'||x.status==='blocked'||x.conflict)).length;
     const errs=Object.values(D.errors).slice(0,1);
     errs.forEach(m=>{rest+=NX.notice('بقيت البيانات السابقة ظاهرة. '+h(m),'warning')});
     rest+=nhTitle('المتابعة اليومية');
@@ -282,8 +272,8 @@
     groups.forEach(g=>{rest+=`<div class="nh-grp">${h(g.title)}</div><div class="nh-fulist">${g.items.slice(0,compact?2:4).map(followItem).join('')}</div>`});
     if(!all.length&&D.loaded)rest+=NX.empty('لا توجد تنبيهات متابعة حاليًا',{icon:'TaskAlt'});
     rest+=NX.btn('الإحصائيات والترتيب',{kind:'outlined',full:true,cls:'nh-wide',onclick:"go('ranking')"});
-    const pend=typeof readOfflineQueue==='function'?readOfflineQueue().length:0;
-    if(pend)rest+=NX.btn(`مزامنة ${pend} عملية معلقة`,{kind:'outlined',full:true,cls:'nh-wide',onclick:'openSyncStatusDialog()'});
+    const pend=typeof window.getPendingQueueCount==='function'?Number(window.getPendingQueueCount()||0):queueItems.length;
+    if(pend||pendBlocked)rest+=NX.btn(`مزامنة ${pend} عملية معلقة${pendBlocked?` · ${pendBlocked} محجوبة`:''}`,{kind:'outlined',full:true,cls:'nh-wide',onclick:'openSyncStatusDialog()'});
     return `<div class="nh nh-home nh-solo h86"><div class="nh-top">${top}</div><div class="nh-rest">${rest}</div></div>`;
   }
   window.rc27HomeHtml=()=>homeHtml();window.rc27OrgLoad=async f=>{const c=ensureDashboardOwner();if(f)c.org.at=0;await loadOrg();return c.org};

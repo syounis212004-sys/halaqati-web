@@ -132,9 +132,6 @@
       var cur = { surah: s, ayah: a };
       return compareAyahRef(cur, start) >= 0 && compareAyahRef(cur, end) <= 0;
     }
-    if (Array.isArray(range.selectedSurahs) && range.selectedSurahs.length) {
-      return range.selectedSurahs.indexOf(s) !== -1;
-    }
     if (range.startPage && range.endPage && range.page) {
       var sp = Math.min(+range.startPage, +range.endPage);
       var ep = Math.max(+range.startPage, +range.endPage);
@@ -494,8 +491,21 @@
       o = o || {}; checkType(type); if (o.kind) checkKind(o.kind);
       var w = parsedOrThrow(id), i = indexOfId(id), existing = i === -1 ? null : state.marks[i];
       var before = existing ? JSON.parse(JSON.stringify(existing)) : null;
-      var removing = existing && existing.type === type && (!o.kind || o.kind === existing.kind);
-      var after = removing ? null : build(id, w, type, o.kind || 'word', o.page);
+      var hasFocus = o.focus && Number.isInteger(o.focus.index) && o.focus.index >= 0 && Number.isInteger(o.focus.cp);
+      var sameFocus = !hasFocus || (existing && existing.focus && existing.focus.index === o.focus.index && existing.focus.cp === o.focus.cp);
+      var removing = existing && existing.type === type && (!o.kind || o.kind === existing.kind) && sameFocus && !o.replace;
+      var after;
+      if (removing) {
+        after = null;
+      } else if (existing && !o.kind && !hasFocus) {
+        after = build(id, w, type, existing.kind || 'word', o.page, existing.span);
+        if (existing.focus && Number.isInteger(existing.focus.index) && existing.focus.index >= 0 && Number.isInteger(existing.focus.cp)) {
+          after.focus = { index: existing.focus.index, cp: existing.focus.cp };
+        }
+      } else {
+        after = build(id, w, type, o.kind || 'word', o.page);
+        if (hasFocus) after.focus = { index: o.focus.index, cp: o.focus.cp };
+      }
       return commit([{ id: id, before: before, after: after }]);
     }
     function markSpan(ids, type, o) {
@@ -549,7 +559,14 @@
       var list = state.marks.slice().sort(function (a, b) {
         var pa = parseAyahKey(a.ayah_key), pb = parseAyahKey(b.ayah_key);
         return (pa.surah - pb.surah) || (pa.ayah - pb.ayah) || (a.word - b.word);
-      }).map(function (m) { return { ayah_key: m.ayah_key, word: m.word, type: m.type, kind: m.kind, at: m.at }; });
+      }).map(function (m) {
+        var row = { ayah_key: m.ayah_key, word: m.word, type: m.type, kind: m.kind, page: m.page, at: m.at };
+        if (m.focus && Number.isInteger(m.focus.index) && m.focus.index >= 0 && Number.isInteger(m.focus.cp)) {
+          row.focus = { index: m.focus.index, cp: m.focus.cp };
+        }
+        if (m.span) row.span = m.span;
+        return row;
+      });
       return { version: 2, granularity: 'word', student_id: state.studentId, mistakes: c.mistakes, prompts: c.prompts, marks: list };
     }
     function reset() { state.marks = []; past = []; future = []; }

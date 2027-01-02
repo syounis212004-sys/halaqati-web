@@ -56,7 +56,7 @@ test('validateReceiptFile and buildReceiptStoragePath enforce live bucket limits
   assert.equal(validateReceiptFile({ size: 0, type: 'image/webp' }).ok, false);
 
   const path = buildReceiptStoragePath('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', 'image/webp');
-  assert.equal(path, '11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.webp');
+  assert.equal(path, '11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/receipt.webp');
   assert.throws(() => buildReceiptStoragePath('../bad', '22222222-2222-4222-8222-222222222222', 'image/jpeg'));
 });
 
@@ -114,4 +114,55 @@ test('Word Lens Unicode helpers distinguish Arabic harakah from letter/word', ()
   assert.equal(TILAWAH_LENS_GROUPS[0].weight, '1.0');
   assert.equal(TILAWAH_LENS_GROUPS[1].weight, '0.5');
   assert.equal(TILAWAH_LENS_GROUPS[2].weight, '0.25');
+});
+
+test('Android Word Lens header pill, Arabic-Indic counter, and ink hit-test match MushafWordLens.kt', async () => {
+  const { toArabicDigits, formatLensHeaderPill, formatGlyphCounter, resolveWordInkHit } = await import('../src/features/phase3/contracts.mjs');
+  assert.equal(toArabicDigits('23'), '٢٣');
+  assert.equal(formatLensHeaderPill('38:23:12'), 'آية ٢٣ · ك ١٢');
+  assert.equal(formatLensHeaderPill('invalid'), '');
+  assert.equal(formatGlyphCounter(-1, 18), '٠/١٨');
+  assert.equal(formatGlyphCounter(2, 18), '٣/١٨');
+
+  const boxes = [
+    { left: 100, right: 120, top: 20, bottom: 80 },
+    { left: 50, right: 70, top: 20, bottom: 80 },
+  ];
+  assert.equal(resolveWordInkHit({ x: 110, y: 50 }, boxes), 0); // exact hit
+  assert.equal(resolveWordInkHit({ x: 55, y: 50 }, boxes), 1);  // exact hit
+  assert.equal(resolveWordInkHit({ x: 200, y: 200 }, boxes), -1); // too far (> 0.48 * separation)
+
+  const { wordInk } = await import('../src/features/native/dk/dk-engine.mjs');
+  const dkPage = {
+    lines: [{
+      type: 0,
+      xscale: 1,
+      glyphs: [
+        { cp: 1571, adv: 10, xo: 0, yo: 0, lt: 0, rt: 0 },
+        { cp: 1603, adv: 12, xo: 1, yo: 2, lt: 0, rt: 0 },
+        { cp: 32, adv: 5, xo: 0, yo: 0, lt: 0, rt: 0 },
+        { cp: 1601, adv: 14, xo: 0, yo: 0, lt: 0, rt: 0 },
+      ],
+    }],
+  };
+  const ink = wordInk(dkPage, ['38:23:1', '38:23:2'], '38:23:1');
+  assert.equal(ink.length, 2);
+  assert.equal(ink[0].cp, 1571);
+  assert.equal(ink[1].cp, 1603);
+  assert.equal(ink[1].yo, 2);
+  assert.deepEqual(wordInk(dkPage, ['38:23:1'], '38:23:1'), []); // length mismatch guard
+});
+
+test('TilawahWordEditor helpers support details, occurrence updates, and single-mark delete', async () => {
+  const { addTilawahMarksWithDetails, setTilawahOccurrences, removeTilawahMark } = await import('../src/features/native/tilawah-editor.mjs');
+  let rows = addTilawahMarksWithDetails([], ['38:23:12'], 454, 'word', { note: 'مكرر', subtype: 'تغيير حرف' });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].note, 'مكرر');
+  assert.equal(rows[0].subtype, 'تغيير حرف');
+  rows = addTilawahMarksWithDetails(rows, ['38:23:12'], 454, 'word', {});
+  assert.equal(rows[0].occurrences, 2);
+  rows = setTilawahOccurrences(rows, rows[0].mark_id, 1);
+  assert.equal(rows[0].occurrences, 1);
+  rows = removeTilawahMark(rows, rows[0].mark_id);
+  assert.equal(rows.length, 0);
 });

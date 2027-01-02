@@ -44,6 +44,8 @@
 
   async function saveStudentPhotoSelf(studentId, dataUrlOrEmpty) {
     if (!online()) throw new Error('تعديل صورة الطالب يحتاج اتصالًا بالإنترنت');
+    const st = (state.students || []).find((x) => String(x.id) === String(studentId));
+    const prevPath = st?.photo_path || (SH.summary && String(SH.summary.studentId) === String(studentId) ? SH.summary.photoPath : '') || '';
     let targetPath = null;
     if (dataUrlOrEmpty) {
       const checked = P1.validateStudentPhotoDataUrl(dataUrlOrEmpty);
@@ -66,7 +68,11 @@
     });
     if (r.error) throw new Error(P1.friendlyPhase1RpcError(r.error));
     if (r.data === false) throw new Error('تعذر تحديث صورة الطالب');
-    const st = (state.students || []).find((x) => String(x.id) === String(studentId));
+    if (prevPath && prevPath !== targetPath && !String(prevPath).startsWith('data:') && P1.isValidStudentPhotoStoragePath(studentId, prevPath)) {
+      try {
+        await db.storage.from('student-photos').remove([prevPath]);
+      } catch (_e) {}
+    }
     if (st) st.photo_path = targetPath;
     if (!state.photoUrls) state.photoUrls = {};
     if (targetPath && dataUrlOrEmpty) {
@@ -97,19 +103,22 @@
     }
   }
 
-  async function removePhoto(studentId) {
+  function removePhoto(studentId) {
     if (PHOTO.busy) return;
-    PHOTO.busy = true;
-    try {
-      await saveStudentPhotoSelf(studentId, null);
-      say('تمت إزالة صورة الطالب');
-      if (role() === 'student') await loadStudentHome(true);
-      render();
-    } catch (e) {
-      say(P1.friendlyPhase1RpcError(e));
-    } finally {
-      PHOTO.busy = false;
-    }
+    NX.confirm('إزالة صورة الطالب', 'هل تريد إزالة صورة الطالب الحالية؟', 'إزالة الصورة', async () => {
+      if (PHOTO.busy) return;
+      PHOTO.busy = true;
+      try {
+        await saveStudentPhotoSelf(studentId, null);
+        say('تمت إزالة صورة الطالب');
+        if (role() === 'student') await loadStudentHome(true);
+        render();
+      } catch (e) {
+        say(P1.friendlyPhase1RpcError(e));
+      } finally {
+        PHOTO.busy = false;
+      }
+    }, { danger: true });
   }
 
   /* =====================================================================
@@ -531,6 +540,23 @@
   /* =====================================================================
      5) Wire Settings cards, Student nav/render, and Guardian photo control
      ===================================================================== */
+  const STUDENT_BLOCKED_PAGES = new Set([
+    'students', 'plans', 'sessions', 'reports', 'users', 'org',
+    'approvals', 'management', 'staff', 'donor', 'observer',
+  ]);
+  if (typeof window.go === 'function' && !window.go.__p1StudentGuard) {
+    const prevGo = window.go;
+    const guardedGo = function (page) {
+      if (role() === 'student' && STUDENT_BLOCKED_PAGES.has(String(page || ''))) {
+        say('هذه الصفحة مخصصة لطاقم الحلقة فقط');
+        return prevGo.call(this, 'home');
+      }
+      return prevGo.apply(this, arguments);
+    };
+    guardedGo.__p1StudentGuard = true;
+    window.go = guardedGo;
+  }
+
   if (typeof window.navItems === 'function') {
     const prevNavItems = window.navItems;
     window.navItems = function () {

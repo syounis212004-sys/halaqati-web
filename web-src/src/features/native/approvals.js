@@ -64,10 +64,13 @@
       const chkNid=isInstantRole(SU.role)?checkNid():{ok:true,nationalId:null};
       if(f.name.trim().length<3)return fail('اكتب الاسم الكامل (3 أحرف على الأقل)');
       if(!chkNid.ok)return fail(chkNid.error);
+      const rawSuDob=String(f.dob||'').trim();
+      const suBirthDate=(SU.role==='guardian'&&rawSuDob)?parseDate(rawSuDob):null;
+      if(SU.role==='guardian'&&rawSuDob&&!suBirthDate)return fail('أدخل تاريخ ميلاد صحيحًا');
       if(!online())return fail('إكمال الحساب يحتاج اتصالًا بالإنترنت');
       SU.busy=true;SU.err=null;repaint(f);
       try{
-        const res=await rpc('rc_complete_signup',{p_name:f.name.trim(),p_phone:f.phone.trim(),p_role:SU.role,p_national_id:isInstantRole(SU.role)?chkNid.nationalId:null,p_birth_date:null});
+        const res=await rpc('rc_complete_signup',{p_name:f.name.trim(),p_phone:f.phone.trim(),p_role:SU.role,p_national_id:isInstantRole(SU.role)?chkNid.nationalId:null,p_birth_date:SU.role==='guardian'?suBirthDate:null});
         if(res?.ok!==true){SU.err=res?.error||'تعذر إكمال الحساب'}
         else{SU.busy=false;if(typeof refreshFromServer==='function')await refreshFromServer({renderAfter:true});else if(typeof checkApproval==='function')await checkApproval();return}
       }catch(e){SU.err=friendly(e)}
@@ -105,15 +108,17 @@
     NX.dialog('nxAddChild',isS?'ربط حساب الطالب برقم الهوية':(retry?'إعادة محاولة ربط الطالب':'ربط ابن/ابنة فورًا'),`<p class="nx-confirm-text">أدخل رقم هوية الطالب للربط الفوري دون انتظار اعتماد (الحد الأقصى: 3 محاولات غير صحيحة خلال ساعة).</p>${NX.field('رقم هوية الطالب',{id:'nxAcNid',inputmode:'numeric'})}<div id="nxAcMsg"></div>`,{cls:'nx-small-dlg',footer:`${NX.btn('إلغاء',{kind:'text',onclick:"NX.closeDialog('nxAddChild')"})}${NX.btn('ربط فورًا',{onclick:'NXApprovals.sendChild()',id:'nxAcGo'})}`});
   }
   async function sendChild(){
-    const rawNid=document.getElementById('nxAcNid').value,msg=document.getElementById('nxAcMsg'),go=document.getElementById('nxAcGo');
+    const rawNid=document.getElementById('nxAcNid').value,rawDob=String(document.getElementById('nxAcDob')?.value||'').trim(),msg=document.getElementById('nxAcMsg'),go=document.getElementById('nxAcGo');
     const isS=(state.profile?.requested_role==='student'||state.profile?.role==='student'),rName=isS?'student':'guardian';
     const chkNid=window.HalaqatiPhase1?window.HalaqatiPhase1.validateInstantLinkInput({role:rName,nationalId:rawNid}):{ok:/^[0-9]{5,20}$/.test(latin(rawNid).replace(/\s+/g,'')),nationalId:latin(rawNid).replace(/\s+/g,''),error:'رقم هوية الطالب يجب أن يتكون من 5 إلى 20 رقمًا'};
     const show=(t,k)=>{msg.innerHTML=NX.notice(h(t),k)};
     if(!chkNid.ok)return show(chkNid.error,'danger');
+    const birthDate=(!isS&&rawDob)?parseDate(rawDob):null;
+    if(!isS&&rawDob&&!birthDate)return show('أدخل تاريخ ميلاد صحيحًا','danger');
     if(!online())return show('الطلب يحتاج اتصالًا بالإنترنت','danger');
     go.disabled=true;
     try{
-      const res=isS?await rpc('rc_request_student_link',{p_national_id:chkNid.nationalId}):await rpc('rc_request_guardian_link',{p_national_id:chkNid.nationalId,p_birth_date:null});
+      const res=isS?await rpc('rc_request_student_link',{p_national_id:chkNid.nationalId}):await rpc('rc_request_guardian_link',{p_national_id:chkNid.nationalId,p_birth_date:birthDate});
       if(res?.ok!==true){show(res?.error||'تعذر إتمام الربط','danger');go.disabled=false;return}
       NX.closeDialog('nxAddChild');
       toast('تم الربط الفوري بنجاح');
