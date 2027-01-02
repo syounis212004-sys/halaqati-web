@@ -1,7 +1,7 @@
 {
   "versionName": "2.91.71",
   "versionCode": 29173,
-  "apkUrl": "https://raw.githubusercontent.com/syounis212004-sys/halaqati-web/main/Halaqati-latest.apk",
+  "apkUrl": "https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk",
   "sha256": "1524d27c4a6b8f7a5cf1a46c6edaa5c04b379c59be4d390081204f709794f773",
   "native": true,
   "mandatory": true,
