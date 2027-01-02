@@ -1,0 +1,130 @@
+# Unified Master Plan V1 — Verified Core Surgical Patches
+# Apply with: git apply web-src/docs/master-plan-v1-core-patches.diff
+# Covers: F15 (core/runtime.js 403/RLS/subscription outbox guard),
+#         DEC-01 (rc66/exams.js gradeForExam -> activeExamSet),
+#         V06 (phase1/ui.js HalaqatiAmbient + isTathbit),
+#         V07 (phase2/ui.js panel.inert + keyboard-safe sticky footer).
+
+diff --git a/web-src/src/core/runtime.js b/web-src/src/core/runtime.js
+index c71a78b..5aaf3ea 100644
+--- a/web-src/src/core/runtime.js
++++ b/web-src/src/core/runtime.js
+@@ -248,7 +248,8 @@ async function internetReachable(force=false){
+ }
+ function isNetworkError(e){let m=String(e?.message||e||'').toLowerCase();return !navigator.onLine||!state.networkVerified||m.includes('failed to fetch')||m.includes('network')||m.includes('load failed')||m.includes('timeout')||m.includes('abort')||m.includes('fetch')}
+ let syncAuthPromise=null;
+-function isAuthOrRlsError(e){let m=String(e?.message||e||'').toLowerCase(),code=String(e?.code||'');return code==='42501'||m.includes('row-level security')||m.includes('rls')||m.includes('jwt')||m.includes('not authenticated')||m.includes('auth session missing')||m.includes('invalid claim')||m.includes('permission denied')}
++function isSubscriptionBlockedError(e){let m=String(e?.message||e||'').toLowerCase();return m.includes('subscription')||m.includes('grace')||m.includes('read_only')||m.includes('readonly')||m.includes('اشتراك')||m.includes('للقراءة فقط')}
++function isAuthOrRlsError(e){let m=String(e?.message||e||'').toLowerCase(),code=String(e?.code||''),status=Number(e?.status||e?.statusCode||0);return status===403||code==='42501'||m.includes('row-level security')||m.includes('rls')||m.includes('jwt')||m.includes('not authenticated')||m.includes('auth session missing')||m.includes('invalid claim')||m.includes('permission denied')||isSubscriptionBlockedError(e)}
+ function markSyncAuthNeeded(v=true){state.authNeedsLogin=!!v;if(v)state.syncIssue='auth';else if(state.syncIssue==='auth')state.syncIssue='';updateSyncBadge()}
+ async function ensureServerAuthSession({forceRefresh=false,silent=false}={}){
+   if(state.demo)return true;
+@@ -443,8 +444,9 @@ async function syncOfflineQueue({refreshAfter=true}={}){
+       console.error('offline sync operation',current.type,e);
+       if(typeof isMasterConflictError==='function'&&isMasterConflictError(e)){setOfflineOpState(op.id,{status:'failed',attempts:Number(current.attempts||0),lastError:String(e?.message||e).slice(0,300),conflict:e.masterConflict||null});state.syncProcessed++;updateSyncBadge();continue}
+       if(isNetworkError(e)){setOfflineOpState(op.id,{status:'pending',lastError:'انقطع الاتصال أثناء المزامنة'});halted=true;break}
+-      if(isAuthOrRlsError(e)){let authOk=await ensureServerAuthSession({forceRefresh:true,silent:true});if(!authOk){state.authNeedsLogin=true;state.syncIssue='auth';setOfflineOpState(op.id,{status:'pending',lastError:'تحتاج جلسة الدخول إلى تجديد'});openSyncAuthRecovery?.();halted=true;break}}
+-      if(current.type!=='education'&&isSyncDependencyError(e)){let sid=sessionIdForOfflineOp(current),recovery=sid&&findSyncRecoverySession(sid);if(!recovery){let doomed=new Set([String(sid||''),String(resolveSessionId(sid,map)||'')]);let left=readOfflineQueue().filter(x=>x.id!==op.id&&!doomed.has(String(sessionIdForOfflineOp(x)||'')));writeOfflineQueue(left);for(let id of doomed)delete state.offlineRosterCache[id];state.syncProcessed++;continue}}
++      if(isSubscriptionBlockedError(e)){setOfflineOpState(op.id,{status:'failed',attempts:Number(current.attempts||0),lastError:'تم رفض الحفظ لأن الاشتراك منتهي أو للقراءة فقط — محفوظ محليًا'});state.syncIssue='subscription';state.syncProcessed++;updateSyncBadge();halted=true;break}
++      if(isAuthOrRlsError(e)){let authOk=await ensureServerAuthSession({forceRefresh:true,silent:true});if(!authOk){state.authNeedsLogin=true;state.syncIssue='auth';setOfflineOpState(op.id,{status:'pending',lastError:'تحتاج جلسة الدخول إلى تجديد'});openSyncAuthRecovery?.();halted=true;break}setOfflineOpState(op.id,{status:'failed',attempts:Number(current.attempts||0),lastError:`رفض صلاحيات/RLS — محفوظ محليًا: ${String(e?.message||e).slice(0,220)}`});state.syncProcessed++;updateSyncBadge();continue}
++      if(current.type!=='education'&&isSyncDependencyError(e)){let sid=sessionIdForOfflineOp(current),recovery=sid&&findSyncRecoverySession(sid);if(!recovery){setOfflineOpState(op.id,{status:'failed',attempts:Number(current.attempts||0),lastError:'الجلسة غير متاحة على الخادم — راجع العملية قبل الحذف'});state.syncProcessed++;updateSyncBadge();continue}}
+       let attempts=Number(current.attempts||0)+1;setOfflineOpState(op.id,{status:'failed',attempts,lastError:String(e?.message||e).slice(0,300)});state.syncProcessed++;updateSyncBadge();
+       // A data-specific failure does not stop unrelated attendance/recitation operations.
+       continue
+diff --git a/web-src/src/features/phase1/ui.js b/web-src/src/features/phase1/ui.js
+index 40be0f5..c8fc0b4 100644
+--- a/web-src/src/features/phase1/ui.js
++++ b/web-src/src/features/phase1/ui.js
+@@ -616,15 +616,17 @@
+     const initial = window.RC86?.initial ? window.RC86.initial(s.fullName) : (String(s.fullName || 'ط').charAt(0) || 'ط');
+     const photoSrc = (state.photoUrls && state.photoUrls[s.studentId]) || s.photoUrl || '';
+     const safeSrc = typeof safeImgSrc === 'function' ? safeImgSrc(photoSrc) : (String(photoSrc).startsWith('data:image/') || String(photoSrc).startsWith('https://') ? photoSrc : '');
+-    const trackLabel = s.trackCode === 'tathbit' ? 'مسار التثبيت' : 'مسار الحفظ العام';
+-    const showTathbit = s.trackCode === 'tathbit' || (s.tathbitPages != null && s.tathbitPages > 0);
++    const isTathbit = s.trackCode === 'tathbit';
++    const trackLabel = isTathbit ? 'مسار التثبيت' : 'مسار الحفظ العام';
++    const showTathbit = isTathbit || (s.tathbitPages != null && s.tathbitPages > 0);
+     const phrase = PHRASE_LIST[Math.floor(Date.now() / 86400000) % PHRASE_LIST.length];
+     const sidEsc = h(s.studentId);
+     const errCount = SH.mushafErrorsStatus === 'loaded' && SH.mushafErrors.length ? ` (${fmtNum(SH.mushafErrors.length)})` : '';
+ 
+     return `<div class="p1-student-home p1-enter">
+       ${SH.error ? NX.notice(h(SH.error), 'warning') : ''}
+-      <section class="p1-student-hero" aria-label="ملخص الطالب">
++      <section class="p1-student-hero${isTathbit ? ' is-tathbit' : ''}" aria-label="ملخص الطالب">
++        <div class="p1-ambient" data-layer="HalaqatiAmbient" aria-hidden="true"></div>
+         <div class="p1-avatar-wrap">
+           ${safeSrc ? `<img class="p1-avatar-img" src="${h(safeSrc)}" alt="صورة ${h(s.fullName)}">` : `<span class="p1-avatar-fallback" aria-hidden="true">${h(initial)}</span>`}
+           <label class="p1-avatar-btn" title="تغيير الصورة" aria-label="تغيير صورة الطالب">
+@@ -635,6 +637,7 @@
+         <div class="p1-hero-copy">
+           <h2>${h(s.fullName)}</h2>
+           <div class="p1-hero-meta">${h([trackLabel, s.halaqaName].filter(Boolean).join(' · '))}</div>
++          ${isTathbit ? '<span class="p1-tathbit-badge">خطة تثبيت نشطة</span>' : ''}
+           <div class="p1-hero-phrase">${h(phrase)}</div>
+         </div>
+       </section>
+@@ -642,8 +645,8 @@
+       ${SH.overviewError ? NX.card(`<div class="p1-stack">
+         ${NX.notice(h(`تعذر تحميل الإحصائيات حالياً: ${SH.overviewError}`), 'danger')}
+         ${NX.btn('إعادة المحاولة', { kind: 'outlined', full: true, cls: 'p1-btn-press', onclick: 'HalaqatiP1UI.refreshStudentHome()' })}
+-      </div>`) : `<div class="p1-kpi-grid" role="list" aria-label="إحصائيات الشهر">
+-        ${showTathbit ? `<div class="p1-kpi" role="listitem"><span class="p1-kpi-label">التثبيت (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.tathbitPages)}</span></div>` : ''}
++      </div>`) : `<div class="p1-kpi-grid${isTathbit ? ' is-tathbit' : ''}" role="list" aria-label="إحصائيات الشهر">
++        ${showTathbit ? `<div class="p1-kpi${isTathbit ? ' is-tathbit-lead' : ''}" role="listitem"><span class="p1-kpi-label">التثبيت (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.tathbitPages)}</span></div>` : ''}
+         <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">الحفظ (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.hifzPages)}</span></div>
+         <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">المراجعة (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.reviewPages)}</span></div>
+         <div class="p1-kpi" role="listitem"><span class="p1-kpi-label">السرد (صفحات)</span><span class="p1-kpi-val">${fmtStat(s.sardPages)}</span></div>
+diff --git a/web-src/src/features/phase2/ui.js b/web-src/src/features/phase2/ui.js
+index c9ce9fa..a04770c 100644
+--- a/web-src/src/features/phase2/ui.js
++++ b/web-src/src/features/phase2/ui.js
+@@ -1081,7 +1081,10 @@
+       const idx = Number(panel.dataset.p2StepPanel);
+       const on = idx === st;
+       panel.hidden = !on;
++      panel.inert = !on;
+       panel.setAttribute('aria-hidden', String(!on));
++      if (!on) panel.setAttribute('inert', '');
++      else panel.removeAttribute('inert');
+       panel.classList.toggle('is-active', on);
+       if (on) {
+         panel.style.display = 'flex';
+@@ -1197,6 +1200,24 @@
+       const recKey = getActiveRecStateKey();
+       const initialStep = recKey && recStepByState.has(recKey) ? recStepByState.get(recKey) : 0;
+       applyRecitationStep(body, bar, initialStep);
++      const footer = dlg.querySelector('.nx-dlg-actions, .nx-dlg-foot, .dlg-actions, footer');
++      if (footer && !footer.classList.contains('p2-sticky-footer')) {
++        footer.classList.add('p2-sticky-footer');
++        const syncKbInset = () => {
++          if (!dlg.isConnected) {
++            window.visualViewport?.removeEventListener('resize', syncKbInset);
++            window.visualViewport?.removeEventListener('scroll', syncKbInset);
++            return;
++          }
++          const vv = window.visualViewport;
++          if (!vv) return;
++          const kb = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
++          footer.style.setProperty('--p2-kb-inset', `${kb}px`);
++        };
++        window.visualViewport?.addEventListener('resize', syncKbInset, { passive: true });
++        window.visualViewport?.addEventListener('scroll', syncKbInset, { passive: true });
++        syncKbInset();
++      }
+     });
+   }
+ 
+diff --git a/web-src/src/features/rc66/exams.js b/web-src/src/features/rc66/exams.js
+index e36d2e6..337c068 100644
+--- a/web-src/src/features/rc66/exams.js
++++ b/web-src/src/features/rc66/exams.js
+@@ -37,7 +37,7 @@
+   const activeExamSet=()=>X.teacherSet||teacherExamRules()||X.set;
+   const gradeWith=(s,st)=>s>=st.excellent?'ممتاز':s>=st.very_good?'جيد جدًا':s>=st.good?'جيد':s>=st.pass_mark?'مقبول':'لم يجتز';
+   const grade=s=>gradeWith(s,activeExamSet());
+-  const gradeForExam=x=>{const base=X.set,pm=x&&x.pass_mark!=null?num(x.pass_mark):base.pass_mark,st={...base,pass_mark:pm,good:Math.max(pm,base.good),very_good:Math.max(pm,base.very_good),excellent:Math.max(pm,base.excellent)},lbl=gradeWith(num(x?.score),st);if(x&&typeof x.passed==='boolean'){if(!x.passed&&lbl!=='لم يجتز')return 'لم يجتز';if(x.passed&&lbl==='لم يجتز')return 'مقبول'}return lbl};
++  const gradeForExam=x=>{const base=activeExamSet(),pm=x&&x.pass_mark!=null?num(x.pass_mark):base.pass_mark,st={...base,pass_mark:pm,good:Math.max(pm,base.good),very_good:Math.max(pm,base.very_good),excellent:Math.max(pm,base.excellent)},lbl=gradeWith(num(x?.score),st);if(x&&typeof x.passed==='boolean'){if(!x.passed&&lbl!=='لم يجتز')return 'لم يجتز';if(x.passed&&lbl==='لم يجتز')return 'مقبول'}return lbl};
+   const label=d=>d.kind==='range'?(d.custom||'نطاق مخصص'):d.kind==='juz'?`الجزء ${d.from}`:`الأجزاء ${d.from}–${d.to}`;
+   const canExam=()=>['admin','supervisor','teacher'].includes(role());
+   const day=t=>{try{return window.gazaFmt?gazaFmt.day(t):String(t||'').slice(0,10)}catch(_e){return String(t||'').slice(0,10)}};
