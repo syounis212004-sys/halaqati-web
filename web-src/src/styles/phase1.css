@@ -6,7 +6,7 @@
   --p1-space-3: 12px;
   --p1-space-4: 16px;
   --p1-space-6: 24px;
-  --p1-radius-card: 16px;
+  --p1-radius-card: var(--nour-radius-card, 24px);
   --p1-radius-control: 12px;
   --p1-radius-pill: 999px;
   --p1-gold: #c9972c;
@@ -40,7 +40,7 @@
   gap: var(--p1-space-4);
   padding: var(--p1-space-4);
   border-radius: var(--p1-radius-card);
-  background: linear-gradient(135deg, var(--primary, #0b5d4f) 0%, #117562 100%);
+  background: linear-gradient(135deg, var(--nour-hero, #103E32) 0%, #117562 100%);
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
@@ -199,9 +199,9 @@
 }
 
 .p1-rules-tab[aria-selected="true"] {
-  background: var(--primary, #0b5d4f);
+  background: var(--nour-hero, #103E32);
   color: #fff;
-  border-color: var(--primary, #0b5d4f);
+  border-color: var(--nour-hero, #103E32);
 }
 
 .p1-rules-grid {
@@ -239,7 +239,7 @@
 .p1-field input:focus-visible,
 .p1-rules-tab:focus-visible,
 .p1-avatar-btn:focus-visible {
-  outline: 2px solid var(--primary, #0b5d4f);
+  outline: 2px solid var(--nour-focus, #86621F);
   outline-offset: 2px;
 }
 
@@ -317,7 +317,7 @@
   white-space: nowrap;
   flex-shrink: 0;
   background: rgba(11, 93, 79, 0.12);
-  color: var(--primary, #0b5d4f);
+  color: var(--nour-hero, #103E32);
 }
 
 .p1-gacts {
@@ -376,4 +376,45 @@
   .p1-avatar-btn:hover {
     transform: none;
   }
+}
+
+/* V06: HalaqatiAmbient layer & isTathbit hero/card branching */
+.p1-student-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.p1-student-hero.is-tathbit {
+  background: linear-gradient(135deg, var(--nour-hero-deep, #0A2B22) 0%, var(--nour-hero, #103E32) 62%, #86621F 100%);
+  border-color: rgba(199, 167, 101, 0.45);
+}
+.p1-ambient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(240px 140px at 12% 10%, rgba(199, 167, 101, 0.22), transparent 70%),
+    radial-gradient(280px 180px at 90% 100%, rgba(255, 255, 255, 0.12), transparent 72%);
+}
+.p1-student-hero > :not(.p1-ambient) {
+  position: relative;
+  z-index: 1;
+}
+.p1-tathbit-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-block-start: 4px;
+  padding: 2px 10px;
+  border-radius: var(--p1-radius-pill, 999px);
+  background: rgba(199, 167, 101, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.p1-kpi.is-tathbit-lead {
+  grid-column: 1 / -1;
+  border-color: rgba(199, 167, 101, 0.48);
+  background: linear-gradient(135deg, rgba(199, 167, 101, 0.12), var(--nour-card, var(--card, #fff)));
 }

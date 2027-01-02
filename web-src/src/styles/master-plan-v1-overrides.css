@@ -1,0 +1,126 @@
+/* ==========================================================================
+   Halaqati Web — Unified Master Plan V1 Visual Overrides
+   Covers: V02 (8-fold Girih), V08/V14 (Programs Hero & Halaqa Card),
+           V09 (MushafPalette, SuraOrnament geometry untouched 1:1),
+           V13 (PrayerCompletionRing & Focus Mode), V15 (Awards V2 rows/bar).
+   ========================================================================== */
+
+/* V02: Replace legacy 4-fold Girih SVG in rc86.css with 8-fold NourPattern */
+:root {
+  --h86-girih: var(--nour-girih-8-light);
+}
+.nh-hero86::before {
+  opacity: var(--nour-pattern-alpha-hero, 0.12);
+  background-image: var(--h86-girih);
+  background-size: var(--nour-pattern-size-hero, 44px 44px);
+}
+
+/* V08 & V14: Unified Programs Hero & Halaqa Card Polish */
+.rc27-prog-hero {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--nour-radius-card, 24px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(135deg, var(--nour-hero, #103E32) 0%, var(--nour-hero-deep, #0A2B22) 100%);
+  color: #ffffff;
+}
+.rc27-halaqa-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--nour-border, #D8E3DA);
+  background: var(--nour-card, #ffffff);
+}
+
+/* V09: MushafPalette paper & ornament color alignment (SuraOrnament untouched 1:1) */
+:root {
+  --mushaf-paper-bg: #fdfaf2;
+  --mushaf-paper-edge: #efe6d0;
+  --mushaf-ornament-gold: #C7A765;
+  --mushaf-ornament-ink: #163C32;
+  --mushaf-ayah-badge: #103E32;
+}
+.mushaf-page,
+.dk-page-surface {
+  background: var(--mushaf-paper-bg);
+  border-color: var(--mushaf-paper-edge);
+}
+.mushaf-ornament-frame {
+  border-color: var(--mushaf-ornament-gold);
+  color: var(--mushaf-ornament-ink);
+}
+[data-theme="dark"],
+.theme-dark {
+  --mushaf-paper-bg: #171c19;
+  --mushaf-paper-edge: #2a332e;
+  --mushaf-ornament-gold: #E2C27D;
+  --mushaf-ornament-ink: #ECF3EF;
+}
+
+/* V13: PrayerCompletionRing & Focus Mode (reduced-motion safe) */
+.pv2-ring-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pv2-ring {
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+.pv2-ring-track {
+  fill: none;
+  stroke: var(--nour-border, #D8E3DA);
+  stroke-width: 4;
+}
+.pv2-ring-fill {
+  fill: none;
+  stroke: var(--nour-hero, #103E32);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.pv2-ring-label {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.pv2-focus-mode .pv2-modes,
+.pv2-focus-mode .pv2-meta-summary {
+  display: none !important;
+}
+.pv2-focus-mode .pv2-cells {
+  grid-template-columns: repeat(5, minmax(56px, 1fr));
+  gap: 8px;
+}
+
+/* V15: Framed operation rows & back bar for Awards V2 */
+.aw-v2-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.aw-op-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--nour-border, #D8E3DA);
+  border-radius: 12px;
+  background: var(--nour-card, #ffffff);
+  margin-bottom: 8px;
+}
+.aw-op-row__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.aw-op-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

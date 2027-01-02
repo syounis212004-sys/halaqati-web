@@ -1,0 +1,366 @@
+/* ============================================================================
+ * Halaqati Web — Phase 0 Design System Tokens (nour-colors.css)
+ * Unified Master Plan V1: D03, D04, D05, D07, V01-V05, V10, V12, V17
+ * Load order: import AFTER tokens.css, BEFORE rc86.css / nour.css / phase*.css
+ * ============================================================================ */
+
+:root {
+  /* --- Typography (V01) --- */
+  --nour-font-ui: 'Cairo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --nour-font-quran: 'Amiri', 'Traditional Arabic', Georgia, serif;
+
+  /* --- Android Light Palette Anchors (Theme.kt / PHASE_B_DESIGN.md) --- */
+  --nour-bg: #F7F8F3;              /* Warm ivory page background */
+  --nour-card: #FFFFFF;            /* Primary card surface */
+  --nour-card-elevated: #FFFFFF;   /* Modals, sheets, popovers */
+  --nour-soft: #EAF1E9;            /* Soft emerald tint surface */
+  --nour-border: #D8E3DA;          /* Decorative divider / hairline */
+  --nour-border-strong: #6A8579;   /* Interactive borders */
+
+  --nour-ink: #163C32;             /* Deep emerald ink / text */
+  --nour-hero: #103E32;            /* Deep emerald hero base */
+  --nour-hero-deep: #0A2B22;       /* Gradient deep stop */
+  --nour-brand-primary: #0B6E4F;   /* HalaqatiPalette.DEFAULT_PRIMARY */
+  --nour-brand-accent: #0B7A55;    /* HalaqatiPalette.DEFAULT_ACCENT */
+
+  --nour-text: #163C32;
+  --nour-text-muted: #42564D;
+  --nour-text-subtle: #556B62;
+  --nour-header-bg: #103E32;
+  --nour-header-deep: #0A2B22;
+  --nour-header-text: #FFFFFF;
+
+  /* --- D03 Mandatory Gold Split (Decorative vs Functional Ink/Focus) --- */
+  --nour-gold: #C7A765;            /* DECORATIVE ONLY (2.30:1 white, 2.15:1 ivory) */
+  --nour-gold-soft: #F5EDD9;       /* Soft gold surface tint */
+  --nour-gold-ink: #86621F;        /* TEXT & ICONS (5.55:1 white, 5.20:1 ivory) */
+  --nour-focus: #86621F;           /* FOCUS RING (5.55:1 white, 5.20:1 ivory) */
+  --nour-focus-ring: 0 0 0 2px var(--nour-focus);
+
+  /* --- Semantic States (Light) --- */
+  --nour-success-fg: #0E6B47;
+  --nour-success-bg: #E5F5ED;
+  --nour-warning-fg: #865A12;
+  --nour-warning-bg: #FDF3DF;
+  --nour-error-fg: #A82824;
+  --nour-error-bg: #FDECEB;
+
+  /* --- Inputs (Light) --- */
+  --nour-input-bg: #FFFFFF;
+  --nour-input-border: #6A8579;
+  --nour-input-disabled-bg: #EFF2EE;
+  --nour-input-disabled-fg: #5B6B64;
+  --nour-input-disabled-border: #D8E3DA;
+
+  /* --- Drift Bridge (fixes phase1.css / phase2.css --primary drift) --- */
+  --primary: var(--nour-hero);
+
+  /* --- Layout & Radii (Preserves Desktop 1360px & 264px/76px Sidebar) --- */
+  --nour-container-max: 1360px;
+  --nour-sidebar-width: 264px;
+  --nour-sidebar-collapsed: 76px;
+  --nour-radius-card: 24px;
+  --nour-radius-hero: 28px;
+  --nour-radius-pill: 999px;
+  --nour-touch-min: 48px;
+  --nour-space-1: 8px;
+  --nour-space-2: 16px;
+
+  /* --- Mobile Bottom Bar (V17 / D05 — proposed pending live viewport check) --- */
+  --nour-bottom-bar-min-height: 62px;
+  --nour-bottom-bar-radius: 28px;
+
+  /* --- V02: 8-Fold Girih Pattern SVG Data URIs (5 Levels: subtle/card/hero/banner/modal) --- */
+  --nour-girih-8-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44' fill='none'%3E%3Cg stroke='%23FFFFFF' stroke-width='0.9' stroke-linejoin='miter'%3E%3Cpolygon points='22,4 27.2,9.5 34.7,9.3 34.5,16.8 40,22 34.5,27.2 34.7,34.7 27.2,34.5 22,40 16.8,34.5 9.3,34.7 9.5,27.2 4,22 9.5,16.8 9.3,9.3 16.8,9.5'/%3E%3Cpolygon points='22,10 30.5,13.5 34,22 30.5,30.5 22,34 13.5,30.5 10,22 13.5,13.5'/%3E%3Cpath d='M0 22H4M40 22H44M22 0V4M22 40V44M0 0L9.3 9.3M44 0L34.7 9.3M0 44L9.3 34.7M44 44L34.7 34.7'/%3E%3C/g%3E%3C/svg%3E");
+  --nour-girih-8-ink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44' fill='none'%3E%3Cg stroke='%23163C32' stroke-width='0.9' stroke-linejoin='miter'%3E%3Cpolygon points='22,4 27.2,9.5 34.7,9.3 34.5,16.8 40,22 34.5,27.2 34.7,34.7 27.2,34.5 22,40 16.8,34.5 9.3,34.7 9.5,27.2 4,22 9.5,16.8 9.3,9.3 16.8,9.5'/%3E%3Cpolygon points='22,10 30.5,13.5 34,22 30.5,30.5 22,34 13.5,30.5 10,22 13.5,13.5'/%3E%3Cpath d='M0 22H4M40 22H44M22 0V4M22 40V44M0 0L9.3 9.3M44 0L34.7 9.3M0 44L9.3 34.7M44 44L34.7 34.7'/%3E%3C/g%3E%3C/svg%3E");
+  --nour-girih-8-gold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44' fill='none'%3E%3Cg stroke='%23C7A765' stroke-width='0.9' stroke-linejoin='miter'%3E%3Cpolygon points='22,4 27.2,9.5 34.7,9.3 34.5,16.8 40,22 34.5,27.2 34.7,34.7 27.2,34.5 22,40 16.8,34.5 9.3,34.7 9.5,27.2 4,22 9.5,16.8 9.3,9.3 16.8,9.5'/%3E%3Cpolygon points='22,10 30.5,13.5 34,22 30.5,30.5 22,34 13.5,30.5 10,22 13.5,13.5'/%3E%3Cpath d='M0 22H4M40 22H44M22 0V4M22 40V44M0 0L9.3 9.3M44 0L34.7 9.3M0 44L9.3 34.7M44 44L34.7 34.7'/%3E%3C/g%3E%3C/svg%3E");
+
+  --nour-pattern-size-subtle: 44px 44px;
+  --nour-pattern-size-card: 44px 44px;
+  --nour-pattern-size-hero: 44px 44px;   /* PatternLevel.Hero cell = 44.dp */
+  --nour-pattern-size-banner: 48px 48px;
+  --nour-pattern-size-modal: 44px 44px;
+
+  --nour-pattern-alpha-subtle: 0.05;
+  --nour-pattern-alpha-card: 0.10;
+  --nour-pattern-alpha-hero: 0.12;       /* PatternLevel.Hero alpha = .12f */
+  --nour-pattern-alpha-banner: 0.14;
+  --nour-pattern-alpha-modal: 0.06;
+  --nour-pattern-hero-quiet: 0.10;       /* PatternLevel.Hero quiet = .10f */
+
+  --nour-motion-fast: 160ms;
+  --nour-motion-base: 240ms;
+  --nour-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ============================================================================
+ * D04 — Dark Mode 11-Item Palette (Verified WCAG AA/AAA)
+ * ============================================================================ */
+[data-theme="dark"],
+.theme-dark {
+  color-scheme: dark;
+  --nour-bg: #0B1512;
+  --nour-card: #111F1B;
+  --nour-card-elevated: #172A24;
+  --nour-soft: #132520;
+  --nour-border: #264037;
+  --nour-border-strong: #5A8978;         /* 4.28:1 card / 3.79:1 elevated */
+
+  --nour-ink: #ECF3EF;
+  --nour-hero: #0E2922;
+  --nour-hero-deep: #0A1F1A;
+
+  --nour-text: #ECF3EF;                  /* 16.49:1 bg / 15.08:1 card / 13.38:1 elev */
+  --nour-text-muted: #A9BDB4;            /* 9.40:1 bg / 8.60:1 card / 7.63:1 elev */
+  --nour-text-subtle: #8EA59B;           /* 6.48:1 card */
+  --nour-header-bg: #0E2922;
+  --nour-header-deep: #0A1F1A;
+  --nour-header-text: #F2F7F4;           /* 14.27:1 on header */
+
+  --nour-gold: #C7A765;                  /* Decorative only */
+  --nour-gold-soft: #2A2314;
+  --nour-gold-ink: #E2C27D;              /* 10.84:1 bg / 9.91:1 card / 8.79:1 elev */
+  --nour-focus: #E2C27D;                 /* 9.91:1 card / 8.79:1 elev */
+
+  --nour-success-fg: #6EE0A8;
+  --nour-success-bg: #113325;
+  --nour-warning-fg: #F5C469;
+  --nour-warning-bg: #362811;
+  --nour-error-fg: #F88E86;
+  --nour-error-bg: #3B1717;
+
+  --nour-input-bg: #0E1A16;
+  --nour-input-border: #5A8978;          /* 4.28:1 card / 3.79:1 elevated */
+  --nour-input-disabled-bg: #14201C;
+  --nour-input-disabled-fg: #7C9188;     /* 5.00:1 on disabled bg */
+  --nour-input-disabled-border: #22342D;
+
+  --nour-pattern-alpha-subtle: 0.045;
+  --nour-pattern-alpha-card: 0.09;
+  --nour-pattern-alpha-hero: 0.11;
+  --nour-pattern-alpha-banner: 0.13;
+  --nour-pattern-alpha-modal: 0.055;
+
+  --primary: var(--nour-hero);
+}
+
+/* --- Typography & Tabular Numerals (V01) --- */
+.nour-num,
+[data-tabular],
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.nour-quran,
+[lang="ar-QUR"],
+.quran-text {
+  font-family: var(--nour-font-quran);
+}
+
+/* --- D03 Accessible Focus Indicator --- */
+:focus-visible {
+  outline: 2px solid var(--nour-focus);
+  outline-offset: 2px;
+}
+
+/* --- V02: 5-Level NourPattern Utility Classes --- */
+.nour-pattern-subtle,
+.nour-pattern-card,
+.nour-pattern-hero,
+.nour-pattern-banner,
+.nour-pattern-modal {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.nour-pattern-subtle::before,
+.nour-pattern-card::before,
+.nour-pattern-hero::before,
+.nour-pattern-banner::before,
+.nour-pattern-modal::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-repeat: repeat;
+}
+
+.nour-pattern-subtle::before {
+  background-image: var(--nour-girih-8-ink);
+  background-size: var(--nour-pattern-size-subtle);
+  opacity: var(--nour-pattern-alpha-subtle);
+}
+
+[data-theme="dark"] .nour-pattern-subtle::before,
+.theme-dark .nour-pattern-subtle::before {
+  background-image: var(--nour-girih-8-gold);
+}
+
+.nour-pattern-card::before {
+  background-image: var(--nour-girih-8-light);
+  background-size: var(--nour-pattern-size-card);
+  opacity: var(--nour-pattern-alpha-card);
+}
+
+.nour-pattern-hero::before {
+  background-image: var(--nour-girih-8-light);
+  background-size: var(--nour-pattern-size-hero);
+  opacity: var(--nour-pattern-alpha-hero);
+}
+
+.nour-pattern-banner::before {
+  background-image: var(--nour-girih-8-gold);
+  background-size: var(--nour-pattern-size-banner);
+  opacity: var(--nour-pattern-alpha-banner);
+}
+
+.nour-pattern-modal::before {
+  background-image: var(--nour-girih-8-ink);
+  background-size: var(--nour-pattern-size-modal);
+  opacity: var(--nour-pattern-alpha-modal);
+}
+
+.nour-pattern-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    ellipse 70% 55% at 50% 50%,
+    rgba(16, 62, 50, var(--nour-pattern-hero-quiet)),
+    transparent 100%
+  );
+}
+
+.nour-pattern-subtle > *,
+.nour-pattern-card > *,
+.nour-pattern-hero > *,
+.nour-pattern-banner > *,
+.nour-pattern-modal > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- V10: Unified DialogOrnament & LatticeStrip --- */
+.nour-dialog-ornament {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background-color: var(--nour-soft);
+  background-image: var(--nour-girih-8-ink);
+  background-size: 28px 28px;
+  background-repeat: repeat-x;
+  background-position: center;
+  opacity: 0.72;
+  margin-bottom: 10px;
+}
+
+.nour-lattice-strip {
+  width: 100%;
+  height: 9px;
+  border-bottom: 1px solid color-mix(in srgb, var(--nour-hero) 25%, transparent);
+  background-image: var(--nour-girih-8-ink);
+  background-size: 32px 32px;
+  background-repeat: repeat-x;
+}
+
+[data-theme="dark"] .nour-dialog-ornament,
+.theme-dark .nour-dialog-ornament,
+[data-theme="dark"] .nour-lattice-strip,
+.theme-dark .nour-lattice-strip {
+  background-image: var(--nour-girih-8-gold);
+}
+
+/* --- V17 / D05: Mobile Bottom Bar (Preserves Desktop 1360px & 264px/76px Sidebar) --- */
+@media (max-width: 767px) {
+  .nour-bottom-bar,
+  .bottom-nav,
+  .mobile-nav {
+    min-height: var(--nour-bottom-bar-min-height);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: var(--nour-bottom-bar-radius) var(--nour-bottom-bar-radius) 0 0;
+  }
+
+  .nour-bottom-bar a,
+  .nour-bottom-bar button,
+  .bottom-nav a,
+  .bottom-nav button {
+    min-height: var(--nour-touch-min);
+    min-width: var(--nour-touch-min);
+  }
+}
+
+/* --- D07: Reduced Motion --- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ============================================================================
+ * D04 — OLED Dark Mode Additive Variant (#000000, Verified WCAG 2.1 AA/AAA)
+ * ============================================================================ */
+[data-theme="dark-oled"],
+.theme-dark-oled {
+  color-scheme: dark;
+  --nour-bg: #000000;
+  --nour-card: #0B1210;
+  --nour-card-elevated: #13201C;
+  --nour-soft: #0E1A16;
+  --nour-border: #264037;                /* Decorative divider only */
+  --nour-border-strong: #5A8978;         /* 5.28:1 bg / 4.77:1 card / 4.22:1 elev */
+
+  --nour-ink: #ECF3EF;
+  --nour-hero: #0B241D;
+  --nour-hero-deep: #051410;
+
+  --nour-text: #ECF3EF;                  /* 18.63:1 bg / 16.81:1 card / 14.89:1 elev */
+  --nour-text-muted: #A9BDB4;            /* 10.63:1 bg / 9.59:1 card / 8.49:1 elev */
+  --nour-text-subtle: #8EA59B;           /* 8.01:1 bg / 7.22:1 card / 6.40:1 elev */
+  --nour-header-bg: #0B241D;
+  --nour-header-deep: #051410;
+  --nour-header-text: #F2F7F4;           /* 15.09:1 on header */
+
+  --nour-gold: #C7A765;                  /* Decorative only (D03) */
+  --nour-gold-soft: #241D10;
+  --nour-gold-ink: #E2C27D;              /* 12.25:1 bg / 11.05:1 card / 9.79:1 elev */
+  --nour-focus: #E2C27D;                 /* 12.25:1 bg / 11.05:1 card / 9.79:1 elev */
+
+  --nour-success-fg: #6EE0A8;            /* 9.54:1 on success-bg */
+  --nour-success-bg: #0C291D;
+  --nour-warning-fg: #F5C469;            /* 9.96:1 on warning-bg */
+  --nour-warning-bg: #2B1F0B;
+  --nour-error-fg: #F88E86;              /* 7.64:1 on error-bg (AAA) */
+  --nour-error-bg: #2E1111;
+
+  --nour-input-bg: #070D0B;
+  --nour-input-border: #5A8978;          /* 4.93:1 on input-bg / 4.77:1 card */
+  --nour-input-disabled-bg: #111A17;
+  --nour-input-disabled-fg: #7C9188;     /* 5.29:1 on disabled-bg (AA) */
+  --nour-input-disabled-border: #22342D;
+
+  --nour-pattern-alpha-subtle: 0.04;
+  --nour-pattern-alpha-card: 0.08;
+  --nour-pattern-alpha-hero: 0.10;
+  --nour-pattern-alpha-banner: 0.12;
+  --nour-pattern-alpha-modal: 0.05;
+
+  --primary: var(--nour-hero);
+}
+
+[data-theme="dark-oled"] .nour-pattern-subtle::before,
+.theme-dark-oled .nour-pattern-subtle::before,
+[data-theme="dark-oled"] .nour-dialog-ornament,
+.theme-dark-oled .nour-dialog-ornament,
+[data-theme="dark-oled"] .nour-lattice-strip,
+.theme-dark-oled .nour-lattice-strip {
+  background-image: var(--nour-girih-8-gold);
+}

@@ -16,3 +16,16 @@ body.dark .live-halaqa-overlay,body.dark .live-shell{background:var(--cream)}bod
 @media(max-width:460px){.live-shell{padding-left:8px;padding-right:8px;gap:6px}.live-student-card{padding:11px}.live-counters>div{grid-template-columns:1fr 32px 34px 32px;padding:5px}.live-counters button{width:32px;height:32px}.live-secondary-actions button{font-size:8.5px}.live-student-card h1{margin:5px 0 7px}.live-duty{padding:8px 9px}}
 @media(max-height:700px){.live-shell{gap:5px}.live-topbar{min-height:42px}.live-icon-btn{width:40px;height:40px;flex-basis:40px}.live-student-card{padding:9px}.live-student-card h1{font-size:22px;margin:4px 0 6px}.live-duty{padding:6px 8px}.live-attendance button{min-height:39px}.live-counters>div{min-height:50px}.live-primary-actions button{min-height:40px}.live-secondary-actions button{min-height:34px}.live-swipe-hint{display:none}}
 @media(prefers-reduced-motion:reduce){.live-progress-track i,.live-loading i{transition:none;animation:none}}
+
+/* V16: Live Session sticky keyboard-safe toolbar */
+.live-session-toolbar {
+  position: sticky;
+  bottom: env(safe-area-inset-bottom, 0px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--nour-border, #D8E3DA);
+  background: var(--nour-card, #ffffff);
+}

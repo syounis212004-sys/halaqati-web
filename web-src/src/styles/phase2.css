@@ -1,7 +1,7 @@
 /* Halaqati Web — Phase 2 UI styles (Cairo RTL, 4px/8px grid, compositor-only motion) */
 :root {
   --p2-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --p2-emerald: var(--primary, #0b5d4f);
+  --p2-emerald: var(--nour-hero, #103E32);
   --p2-gold: #c9972c;
   --p2-gold-soft: rgba(201, 151, 44, 0.14);
   --p2-emerald-soft: rgba(11, 93, 79, 0.1);
@@ -232,4 +232,17 @@
   }
   .p2-action-btn:active, .p2-juz-cell:active, .p2-preset-card:active, .p2-dock-toggle:active { transform: none; }
   .p2-word-lens { transform: translateX(-50%); }
+}
+
+/* V07: Inactive step inert/hidden + keyboard-safe sticky footer */
+.p2-step-panel[hidden] {
+  display: none !important;
+}
+.p2-sticky-footer {
+  position: sticky;
+  inset-block-end: calc(var(--p2-kb-inset, 0px) + env(keyboard-inset-height, 0px) + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  background: var(--nour-card, var(--card, #fff));
+  border-top: 1px solid var(--nour-border, rgba(16, 62, 50, 0.14));
+  padding: 10px 12px;
 }
